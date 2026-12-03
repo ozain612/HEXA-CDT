@@ -1,0 +1,170 @@
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --bg: #ffffff;
+  --surface: #f3f3f3;
+  --border: #d0d0d0;
+  --text: #1a1a1a;
+  --muted: #5f6368;
+  --button-bg: #f5f5f5;
+  --button-hover: #e8e8e8;
+  --accent: #2f6fdb;
+  --ok: #1a7f37;
+  --error: #c62828;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --surface: #252526;
+    --border: #3a3a3a;
+    --text: #f0f0f0;
+    --muted: #a0a0a0;
+    --button-bg: #2d2d2d;
+    --button-hover: #3a3a3a;
+    --accent: #6b9bd8;
+    --ok: #6bd18b;
+    --error: #ff8a8a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg);
+}
+
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.status-bar strong {
+  letter-spacing: 0.08em;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.backend-status {
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+}
+
+.backend-connected {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.backend-error,
+.backend-unreachable {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.dockview-host {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.dockview-host .dv-resize-container {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+
+.dockview-host .dv-resize-container:focus-within {
+  border-color: var(--accent);
+}
+
+.dockview-host .dv-floating-titlebar {
+  height: 20px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 7px 7px 0 0;
+  background: var(--surface);
+}
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  padding: 18px;
+  overflow: auto;
+}
+
+.workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.workspace-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.workspace p {
+  max-width: 70ch;
+  margin: 0;
+  line-height: 1.55;
+}
+
+.error {
+  color: var(--error);
+}
+
+button {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 11px;
+  color: var(--text);
+  background: var(--button-bg);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+  background: var(--button-hover);
+}
+
+.popped-shell {
+  height: 100vh;
+  background: var(--bg);
+}

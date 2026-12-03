@@ -167,14 +167,14 @@ Spec references use `planning.md` section numbers.
 
 #### 0a. Shell spike (Windows)
 **Read:** 10.5, 11. **Level:** `ultra` (a spike is throwaway).
-- [ ] Native window with docking (Dockview), Tauri first.
-- [ ] A tab dragged out becomes a **real native window**.
-- [ ] Fallback tried if needed: new window via the shell's window API showing that one tab.
-- [ ] Python backend bundled as a program (PyInstaller sidecar), started and stopped with the app.
-- [ ] Local token protection working (127.0.0.1, random port, secret token, Origin/Host check).
-- [ ] Electron tried only if Tauri fails. Pywebview noted as unchecked option.
-- [ ] Tray behavior sketched (close window hides, bot keeps running).
-- **Done when:** a tab can be dragged out into a real window, the bundled backend starts and stops with the app, and the shell choice is written down in plan section 17.
+- [x] Native window with floating MDI workspace windows (Dockview), Tauri first.
+- [x] Dragging a floating workspace titlebar outside becomes a **real native window**.
+- [x] New window via the shell's window API showing that one workspace; the explicit popout button is the fallback.
+- [x] Python backend bundled as a program (PyInstaller sidecar), started and stopped with the app.
+- [x] Local token protection working (127.0.0.1, random port, secret token, Origin/Host check).
+- [x] Electron was not needed; Pywebview remains an unchecked option.
+- [x] Tray behavior sketched (close window hides, bot keeps running).
+- **Done when:** a floating workspace can be dragged out into a real window, the bundled backend starts and stops with the app, and the shell choice is written down in plan section 17.
 
 #### 0b. Data spike
 **Read:** 10.1, 10.6, 11.3, 9 (license). **Level:** `ultra`.

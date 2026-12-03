@@ -8,7 +8,7 @@ The app also includes two research tabs: Recommendations (assets in the news) an
 
 ## Status
 
-Repository setup only. Milestone 0a (the Windows desktop-shell spike) has not started.
+Milestone 0a (the Windows desktop-shell spike) is implemented. The Tauri shell hosts `Command`, `Rules` and `Activity` as floating workspace windows inside the main window; dragging a workspace titlebar outside opens it as a real native window. The bundled Python backend starts with the app and is protected by a loopback-only token. No trading functionality is implemented yet.
 
 ## Safety
 
