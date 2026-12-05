@@ -1,0 +1,17 @@
+{
+  "id": "r_0001",
+  "type": "trigger",
+  "mode": "once",
+  "asset_class": "stock",
+  "symbol": "NVDA",
+  "condition": {
+    "compare": "current_price",
+    "against": "avg_price_window",
+    "window_minutes": 5,
+    "min_increase_pct": 1
+  },
+  "action": {
+    "side": "buy",
+    "notional_usd": 100
+  }
+}
