@@ -79,15 +79,28 @@ const money = new Intl.NumberFormat("en-US", {
 });
 
 async function backendFetch(path: string, init?: RequestInit) {
-  const info = await invoke<{ port: number; token: string } | null>("backend_info");
+  let info = await invoke<{ port: number; token: string } | null>("backend_info");
+  for (let tries = 0; !info && tries < 50; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    info = await invoke<{ port: number; token: string } | null>("backend_info");
+  }
   if (!info) throw new Error("backend not ready");
-  return fetch(`http://127.0.0.1:${info.port}${path}`, {
+  const url = `http://127.0.0.1:${info.port}${path}`;
+  const options = {
     ...init,
     headers: {
       "X-TDPRT-Token": info.token,
       ...((init?.headers as Record<string, string> | undefined) ?? {}),
     },
-  });
+  };
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fetch(url, options);
+    } catch (reason) {
+      if (attempt >= 10) throw reason;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
 }
 
 type ShellContextValue = { layout: Layout; actions: Actions; label: string };
@@ -429,6 +442,886 @@ function DataSpikeChart() {
   );
 }
 
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await backendFetch(path, init);
+  const data = (await response.json().catch(() => ({}))) as { error?: string };
+  if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`);
+  return data as T;
+}
+
+type RuleRecord = {
+  id: string;
+  text: string;
+  line?: string;
+  symbol: string;
+  mode: string;
+  status: string;
+  parsed_by?: string | null;
+  max_open_positions?: number | null;
+  exit?: { type: string; minutes: number } | null;
+  condition: { window_minutes: number; min_increase_pct: string | number };
+  action: { side: string; notional_usd: string | number };
+};
+
+type ParseReply = {
+  status: "ok" | "needs_clarification" | "error";
+  question: string;
+  message: string;
+  rule: RuleRecord | null;
+  line: string;
+};
+
+type AssetRecord = { symbol: string; asset_class: string };
+type ProviderRecord = {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  preset: string | null;
+  key_set: boolean;
+  key_preview: string;
+  definition: Record<string, unknown> | null;
+};
+type ProvidersReply = {
+  providers: ProviderRecord[];
+  selected_id: string | null;
+  presets: Record<string, { name: string; base_url: string }>;
+};
+type SettingsReply = {
+  plan: string;
+  request_cap: number;
+  feed: string;
+  max_order_size: string;
+  max_daily_loss_percent: string;
+  trading_mode: string;
+  limits_saved: boolean;
+  stream_symbol_limit: number | null;
+};
+type AlpacaReply = {
+  key_set: boolean;
+  secret_set: boolean;
+  paper: boolean;
+  key_preview: string;
+  account_id: string | null;
+};
+
+function RulePreview({ rule, line }: { rule: RuleRecord; line: string }) {
+  return (
+    <div className="rule-preview">
+      <strong>{line || rule.text}</strong>
+      <span>
+        {rule.action.side.toUpperCase()} ${rule.action.notional_usd} {rule.symbol} ·
+        window {rule.condition.window_minutes}m ·{" "}
+        {rule.condition.min_increase_pct}% · {rule.mode}
+      </span>
+    </div>
+  );
+}
+
+function CommandForm({ compact = false }: { compact?: boolean }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ParseReply | null>(null);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+
+  const parse = async () => {
+    setBusy(true);
+    setError("");
+    setSaved("");
+    setResult(null);
+    try {
+      setResult(
+        await apiJson<ParseReply>("/api/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        }),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "parse failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!result?.rule) return;
+    setBusy(true);
+    setError("");
+    try {
+      await apiJson("/api/rules/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rule: result.rule, source: "command" }),
+      });
+      setSaved("Rule saved.");
+      setText("");
+      setResult(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "save failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="command-form">
+      <label className="command-label" htmlFor="command-input">
+        Type a command...
+      </label>
+      <textarea
+        id="command-input"
+        rows={compact ? 8 : 4}
+        placeholder="Buy $100 of NVDA when it is 1% above its 5-minute average."
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            void parse();
+          }
+        }}
+      />
+      <div className="command-buttons">
+        <button type="button" disabled={busy || !text.trim()} onClick={() => void parse()}>
+          Parse
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setText("");
+            setResult(null);
+            setError("");
+            setSaved("");
+          }}
+        >
+          Clear
+        </button>
+      </div>
+      {saved && <p className="ok">{saved}</p>}
+      {error && <p className="error">{error}</p>}
+      {result?.status === "needs_clarification" && (
+        <p className="question">{result.question}</p>
+      )}
+      {result?.status === "error" && <p className="error">{result.message}</p>}
+      {result?.status === "ok" && result.rule && (
+        <div className="confirm-box">
+          <p>Save this rule? The old rules keep running until you confirm.</p>
+          <RulePreview rule={result.rule} line={result.line} />
+          <div className="command-buttons">
+            <button type="button" disabled={busy} onClick={() => void confirm()}>
+              Save rule
+            </button>
+            <button type="button" disabled={busy} onClick={() => setResult(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AssetsPanel() {
+  const [assets, setAssets] = useState<AssetRecord[]>([]);
+  const [symbol, setSymbol] = useState("");
+  const [assetClass, setAssetClass] = useState("stock");
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    try {
+      const data = await apiJson<{ assets: AssetRecord[] }>("/api/assets");
+      setAssets(data.assets);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "asset load failed");
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const add = async () => {
+    setError("");
+    try {
+      const data = await apiJson<{ assets: AssetRecord[] }>("/api/assets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol, asset_class: assetClass }),
+      });
+      setAssets(data.assets);
+      setSymbol("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "add failed");
+    }
+  };
+
+  const remove = async (item: string) => {
+    try {
+      const data = await apiJson<{ assets: AssetRecord[] }>(
+        `/api/assets/${encodeURIComponent(item)}`,
+        { method: "DELETE" },
+      );
+      setAssets(data.assets);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "remove failed");
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="form-row">
+        <input
+          aria-label="Asset symbol"
+          placeholder="NVDA"
+          value={symbol}
+          onChange={(event) => setSymbol(event.target.value.toUpperCase())}
+        />
+        <select value={assetClass} onChange={(event) => setAssetClass(event.target.value)}>
+          <option value="stock">Stock</option>
+          <option value="crypto">Crypto</option>
+        </select>
+        <button type="button" disabled={!symbol.trim()} onClick={() => void add()}>
+          Add asset
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {assets.length === 0 ? (
+        <p>Add an asset before saving a rule for it.</p>
+      ) : (
+        <ul className="plain-list">
+          {assets.map((item) => (
+            <li key={item.symbol}>
+              <strong>{item.symbol}</strong> <span>{item.asset_class}</span>
+              <button type="button" onClick={() => void remove(item.symbol)}>
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <DataSpikeChart />
+    </div>
+  );
+}
+
+function RulesPanel() {
+  const [rules, setRules] = useState<RuleRecord[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState<{ rule: RuleRecord; line: string } | null>(
+    null,
+  );
+  const [newText, setNewText] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      const data = await apiJson<{ rules: RuleRecord[] }>("/api/rules");
+      setRules(data.rules);
+      setDrafts({});
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "rules load failed");
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const parse = async (text: string, ruleId?: string) => {
+    setBusy(true);
+    setError("");
+    setPending(null);
+    try {
+      const data = await apiJson<ParseReply>("/api/parse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, rule_id: ruleId }),
+      });
+      if (data.status === "ok" && data.rule) {
+        setPending({ rule: data.rule, line: data.line });
+      } else {
+        setError(data.question || data.message || "could not parse");
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "parse failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      await apiJson("/api/rules/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rule: pending.rule, source: "rules" }),
+      });
+      setPending(null);
+      setNewText("");
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "save failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (ruleId: string) => {
+    try {
+      await apiJson(`/api/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "delete failed");
+    }
+  };
+
+  const rearm = async (ruleId: string) => {
+    try {
+      await apiJson(`/api/rules/${encodeURIComponent(ruleId)}/rearm`, {
+        method: "POST",
+      });
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "re-arm failed");
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="form-row">
+        <input
+          aria-label="New rule"
+          placeholder="New rule sentence"
+          value={newText}
+          onChange={(event) => setNewText(event.target.value)}
+        />
+        <button
+          type="button"
+          disabled={busy || !newText.trim()}
+          onClick={() => void parse(newText)}
+        >
+          Parse new rule
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {pending && (
+        <div className="confirm-box">
+          <p>Only this changed line will replace the old rule after you confirm.</p>
+          <RulePreview rule={pending.rule} line={pending.line} />
+          <div className="command-buttons">
+            <button type="button" disabled={busy} onClick={() => void confirm()}>
+              Confirm
+            </button>
+            <button type="button" disabled={busy} onClick={() => setPending(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {rules.length === 0 ? (
+        <p>No saved rules. Type one in the Command box or above.</p>
+      ) : (
+        <ul className="rule-list">
+          {rules.map((rule) => {
+            const original = rule.text || rule.line || "";
+            const draft = drafts[rule.id] ?? original;
+            const changed = draft !== original;
+            return (
+              <li key={rule.id}>
+                <span className={`side ${rule.action.side}`}>
+                  {rule.action.side.toUpperCase()}
+                </span>
+                <div className="rule-line">
+                  <input
+                    aria-label={`Edit rule ${rule.id}`}
+                    value={draft}
+                    onChange={(event) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [rule.id]: event.target.value,
+                      }))
+                    }
+                  />
+                  <small>
+                    {rule.status} · {rule.parsed_by || "manual"} · {rule.id}
+                  </small>
+                </div>
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    disabled={busy || !changed || !draft.trim()}
+                    onClick={() => void parse(draft, rule.id)}
+                  >
+                    Update
+                  </button>
+                  {(rule.status === "executed" || rule.status === "failed") && (
+                    <button type="button" onClick={() => void rearm(rule.id)}>
+                      Re-arm
+                    </button>
+                  )}
+                  <button type="button" onClick={() => void remove(rule.id)}>
+                    Delete
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function RulesRawPanel() {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    try {
+      setText((await apiJson<{ text: string }>("/api/rules/raw")).text);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "raw load failed");
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <div className="stack">
+      <div className="command-buttons">
+        <button type="button" onClick={() => void load()}>
+          Refresh
+        </button>
+        <span>Read-only. The bot reads this file.</span>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <pre className="raw-rules">{text}</pre>
+    </div>
+  );
+}
+
+function SettingsPanel() {
+  const [settings, setSettings] = useState<SettingsReply | null>(null);
+  const [alpaca, setAlpaca] = useState<AlpacaReply | null>(null);
+  const [providers, setProviders] = useState<ProvidersReply | null>(null);
+  const [selected, setSelected] = useState("");
+  const [form, setForm] = useState({
+    id: "",
+    name: "",
+    base_url: "",
+    api_key: "",
+    model: "",
+    definition: "",
+  });
+  const [models, setModels] = useState<string[]>([]);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [maxOrder, setMaxOrder] = useState("500");
+  const [maxLoss, setMaxLoss] = useState("2");
+
+  const load = async () => {
+    try {
+      const [nextSettings, nextAlpaca, nextProviders] = await Promise.all([
+        apiJson<SettingsReply>("/api/settings"),
+        apiJson<AlpacaReply>("/api/connections/alpaca"),
+        apiJson<ProvidersReply>("/api/ai/providers"),
+      ]);
+      setSettings(nextSettings);
+      setMaxOrder(nextSettings.max_order_size);
+      setMaxLoss(nextSettings.max_daily_loss_percent);
+      setAlpaca(nextAlpaca);
+      setProviders(nextProviders);
+      setSelected(nextProviders.selected_id ?? "");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "settings load failed");
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  useEffect(() => {
+    const current = providers?.providers.find((item) => item.id === selected);
+    if (!current) return;
+    setForm({
+      id: current.id,
+      name: current.name,
+      base_url: current.base_url,
+      api_key: "",
+      model: current.model,
+      definition: current.definition ? JSON.stringify(current.definition, null, 2) : "",
+    });
+    setModels([]);
+  }, [selected, providers]);
+
+  const saveSettings = async (body: Record<string, unknown>) => {
+    setError("");
+    try {
+      setSettings(
+        await apiJson<SettingsReply>("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+      setMessage("Settings saved.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "settings save failed");
+    }
+  };
+
+  const saveAlpaca = async () => {
+    setError("");
+    try {
+      const next = await apiJson<AlpacaReply>("/api/connections/alpaca", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key_id: (document.getElementById("alpaca-key") as HTMLInputElement).value,
+          secret: (document.getElementById("alpaca-secret") as HTMLInputElement).value,
+          paper: (document.getElementById("alpaca-paper") as HTMLInputElement).checked,
+        }),
+      });
+      setAlpaca(next);
+      setMessage("Alpaca connection saved.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Alpaca save failed");
+    }
+  };
+
+  const changeMode = async (mode: "paper" | "live") => {
+    setError("");
+    const typed =
+      mode === "live" ? window.prompt("Type LIVE to confirm live mode.") ?? "" : "";
+    const accountId =
+      mode === "live" ? window.prompt("Account ID shown in the account bar.") ?? "" : "";
+    try {
+      await apiJson("/api/trading-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode, typed, account_id: accountId }),
+      });
+      setMessage(`Trading mode: ${mode}.`);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "mode change failed");
+    }
+  };
+
+  const saveProvider = async () => {
+    setError("");
+    try {
+      let definition: Record<string, unknown> | null = null;
+      if (form.definition.trim()) {
+        definition = JSON.parse(form.definition);
+      }
+      const next = await apiJson<ProvidersReply>("/api/ai/providers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: form.id || null,
+          name: form.name,
+          base_url: form.base_url,
+          api_key: form.api_key ? form.api_key : form.id ? null : "",
+          model: form.model,
+          definition,
+        }),
+      });
+      setProviders(next);
+      setSelected(next.selected_id ?? "");
+      setMessage("AI provider saved.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "provider save failed");
+    }
+  };
+
+  const loadModels = async () => {
+    if (!selected) return;
+    setError("");
+    try {
+      const data = await apiJson<{ models: string[] }>(
+        `/api/ai/providers/${encodeURIComponent(selected)}/models`,
+        { method: "POST" },
+      );
+      setModels(data.models);
+      setMessage(`Loaded ${data.models.length} models.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "model load failed");
+    }
+  };
+
+  const testProvider = async () => {
+    if (!selected) return;
+    setError("");
+    try {
+      const data = await apiJson<{ ok: boolean; mode: string | null }>(
+        `/api/ai/providers/${encodeURIComponent(selected)}/test`,
+        { method: "POST" },
+      );
+      setMessage(
+        data.ok ? `Provider works (${data.mode}).` : "Provider test failed.",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "provider test failed");
+    }
+  };
+
+  const runParserTests = async () => {
+    if (!selected) return;
+    if (!window.confirm("Run 5 parser tests? This uses the provider request quota.")) {
+      return;
+    }
+    setError("");
+    try {
+      const data = await apiJson<{ passed: number; total: number }>(
+        `/api/ai/providers/${encodeURIComponent(selected)}/parser-tests`,
+        { method: "POST" },
+      );
+      setMessage(`Parser tests: ${data.passed}/${data.total} passed.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "parser tests failed");
+    }
+  };
+
+  const removeProvider = async () => {
+    if (!selected) return;
+    try {
+      const next = await apiJson<ProvidersReply>(
+        `/api/ai/providers/${encodeURIComponent(selected)}`,
+        { method: "DELETE" },
+      );
+      setProviders(next);
+      setSelected(next.selected_id ?? "");
+      setMessage("Provider removed.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "remove failed");
+    }
+  };
+
+  const selectProvider = async (id: string) => {
+    setSelected(id);
+    try {
+      const next = await apiJson<ProvidersReply>(
+        `/api/ai/providers/${encodeURIComponent(id)}/select`,
+        { method: "POST" },
+      );
+      setProviders(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "select failed");
+    }
+  };
+
+  const testDefinition = async () => {
+    setError("");
+    try {
+      const definition = JSON.parse(form.definition);
+      const result = await apiJson<{ ok: boolean; text: string; request: object }>(
+        "/api/ai/definition/test",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            definition,
+            api_key: form.api_key,
+            model: form.model,
+          }),
+        },
+      );
+      setMessage(
+        `Definition works. Reply: ${result.text.slice(0, 120)}`,
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "definition test failed");
+    }
+  };
+
+  return (
+    <div className="stack settings-stack">
+      {message && <p className="ok">{message}</p>}
+      {error && <p className="error">{error}</p>}
+
+      <section className="card">
+        <h3>Safety and trading mode</h3>
+        <div className="form-row">
+          <label>
+            Max order size
+            <input value={maxOrder} onChange={(event) => setMaxOrder(event.target.value)} />
+          </label>
+          <label>
+            Max daily loss %
+            <input value={maxLoss} onChange={(event) => setMaxLoss(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            onClick={() =>
+              void saveSettings({
+                max_order_size: maxOrder,
+                max_daily_loss_percent: maxLoss,
+              })
+            }
+          >
+            Save limits
+          </button>
+        </div>
+        <p>
+          Mode: <strong>{settings?.trading_mode.toUpperCase() ?? "--"}</strong> · limits{" "}
+          {settings?.limits_saved ? "saved" : "not saved"}
+        </p>
+        <div className="command-buttons">
+          <button type="button" onClick={() => void changeMode("paper")}>
+            Paper
+          </button>
+          <button type="button" onClick={() => void changeMode("live")}>
+            Live (needs saved live key, limits, typed LIVE)
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <h3>Plan and request cap</h3>
+        <div className="form-row">
+          <select
+            value={settings?.plan ?? "basic"}
+            onChange={(event) => void saveSettings({ plan: event.target.value })}
+          >
+            <option value="basic">Basic</option>
+            <option value="algo_trader_plus">Algo Trader Plus</option>
+          </select>
+          <span>
+            Feed: {settings?.feed ?? "--"} · cap {settings?.request_cap ?? "--"}/min · symbols{" "}
+            {settings?.stream_symbol_limit ?? "unlimited"}
+          </span>
+        </div>
+      </section>
+
+      <section className="card">
+        <h3>Alpaca connection</h3>
+        <p>
+          Key: {alpaca?.key_preview ?? "not set"} · Secret:{" "}
+          {alpaca?.secret_set ? "saved" : "not set"} ·{" "}
+          {alpaca?.paper ? "paper" : "live"}
+        </p>
+        <div className="form-row">
+          <input id="alpaca-key" placeholder="Key ID (leave blank to keep)" />
+          <input id="alpaca-secret" type="password" placeholder="Secret (leave blank to keep)" />
+          <label className="inline">
+            <input id="alpaca-paper" type="checkbox" defaultChecked /> Paper
+          </label>
+          <button type="button" onClick={() => void saveAlpaca()}>
+            Save Alpaca keys
+          </button>
+        </div>
+        <small>Keys are stored locally, shown masked, and never sent back.</small>
+      </section>
+
+      <section className="card">
+        <h3>AI provider</h3>
+        <div className="form-row">
+          <select value={selected} onChange={(event) => void selectProvider(event.target.value)}>
+            <option value="">No provider</option>
+            {providers?.providers.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} ({item.key_preview})
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => setForm({ id: "", name: "", base_url: "", api_key: "", model: "", definition: "" })}>
+            Add provider
+          </button>
+          <button type="button" disabled={!selected} onClick={() => void removeProvider()}>
+            Remove
+          </button>
+        </div>
+        <div className="command-buttons">
+          {Object.entries(providers?.presets ?? {}).map(([key, preset]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() =>
+                setForm((current) => ({
+                  ...current,
+                  name: preset.name,
+                  base_url: preset.base_url,
+                }))
+              }
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
+        <div className="form-grid">
+          <label>
+            Name
+            <input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+          </label>
+          <label>
+            Base URL
+            <input value={form.base_url} onChange={(event) => setForm({ ...form, base_url: event.target.value })} />
+          </label>
+          <label>
+            API key
+            <input
+              type="password"
+              value={form.api_key}
+              onChange={(event) => setForm({ ...form, api_key: event.target.value })}
+              placeholder={form.id ? "leave blank to keep saved key" : "optional on localhost"}
+            />
+          </label>
+          <label>
+            Model
+            <input value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} />
+          </label>
+          <label>
+            Models
+            <select value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })}>
+              <option value="">choose a loaded model</option>
+              {models.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            API definition (JSON, declarative, never code)
+            <textarea
+              rows={6}
+              value={form.definition}
+              onChange={(event) => setForm({ ...form, definition: event.target.value })}
+            />
+          </label>
+        </div>
+        <div className="command-buttons">
+          <button type="button" onClick={() => void saveProvider()}>
+            Save provider
+          </button>
+          <button type="button" disabled={!selected} onClick={() => void loadModels()}>
+            Load models
+          </button>
+          <button type="button" disabled={!selected} onClick={() => void testProvider()}>
+            Test
+          </button>
+          <button type="button" disabled={!selected} onClick={() => void runParserTests()}>
+            Run parser tests
+          </button>
+          <button type="button" disabled={!form.definition.trim()} onClick={() => void testDefinition()}>
+            Test definition
+          </button>
+        </div>
+        <small>
+          Rule sentences are sent to this provider. A provider on localhost stays on this
+          machine. The key is stored locally and never sent back to the UI.
+        </small>
+      </section>
+    </div>
+  );
+}
+
 function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
   const { layout, actions, label } = useShell();
   const meta = metaFor(workspace);
@@ -480,7 +1373,10 @@ function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
         </div>
       </div>
       <p>{meta.body}</p>
-      {workspace === "assets" && <DataSpikeChart />}
+      {workspace === "assets" && <AssetsPanel />}
+      {workspace === "rules" && <RulesPanel />}
+      {workspace === "rules-raw" && <RulesRawPanel />}
+      {workspace === "settings" && <SettingsPanel />}
       {error && <p className="error">{error}</p>}
     </section>
   );
@@ -631,17 +1527,7 @@ function CommandPanel({ own = false }: { own?: boolean }) {
           {own ? "Bring back" : "Eject"}
         </button>
       </div>
-      <label className="command-label" htmlFor="command-input">
-        Type a command...
-      </label>
-      <textarea
-        id="command-input"
-        rows={own ? 8 : 4}
-        placeholder="Type a command..."
-      />
-      <div className="command-confirm">
-        The confirmation appears here once a command is understood.
-      </div>
+      <CommandForm compact={own} />
     </section>
   );
 }

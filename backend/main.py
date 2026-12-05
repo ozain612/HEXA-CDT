@@ -17,6 +17,16 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from backend.ai import (
+    AiError,
+    PRESETS,
+    Provider,
+    ProviderStore,
+    check_definition,
+    check_provider,
+    list_models,
+)
+from backend.connections import AlpacaKeyStore, AlpacaKeys
 from backend.core import (
     ActivityLog,
     BotState,
@@ -27,6 +37,9 @@ from backend.core import (
     Settings,
     SettingsStore,
 )
+from backend.parser import RULE_SCHEMA, describe, parse_sentence
+from backend.rules import Rule
+from backend.rules_store import AssetStore, RuleStore
 from backend.spike_server import ALLOWED_ORIGINS, Feed, alpaca_config, load_env, now_ms
 
 
@@ -39,6 +52,53 @@ class SettingsUpdate(BaseModel):
 
 class ResumeRequest(BaseModel):
     confirm: bool = False
+
+
+class AlpacaKeyUpdate(BaseModel):
+    key_id: str = ""
+    secret: str = ""
+    paper: bool = True
+
+
+class TradingModeRequest(BaseModel):
+    mode: str
+    typed: str = ""
+    account_id: str | None = None
+
+
+class AssetUpdate(BaseModel):
+    symbol: str
+    asset_class: str = "stock"
+
+
+class ParseRequest(BaseModel):
+    text: str
+    rule_id: str | None = None
+
+
+class ConfirmRuleRequest(BaseModel):
+    rule: dict[str, Any]
+    source: str = "command"
+
+
+class RawRulesRequest(BaseModel):
+    text: str
+
+
+class ProviderRequest(BaseModel):
+    id: str | None = None
+    name: str
+    base_url: str
+    api_key: str | None = None
+    model: str | None = None
+    preset: str | None = None
+    definition: dict[str, Any] | None = None
+
+
+class DefinitionTestRequest(BaseModel):
+    definition: dict[str, Any]
+    api_key: str = ""
+    model: str = ""
 
 
 def _write_sse(event: dict[str, Any]) -> str:
@@ -62,6 +122,12 @@ def create_app(
     state_store = BotStateStore(data_dir / "state.json", settings)
     activity = ActivityLog(data_dir / "activity.jsonl")
     limiter = RateLimiter(settings.request_cap)
+    assets = AssetStore(data_dir / "assets.json")
+    rules = RuleStore(data_dir / "rules.json")
+    providers = ProviderStore(data_dir / "providers.json")
+    alpaca_keys = AlpacaKeyStore(data_dir / "secrets.json")
+    saved_alpaca = alpaca_keys.load()
+    alpaca_keys.apply(saved_alpaca)
 
     app = FastAPI(title="TDPRT backend", docs_url=None, redoc_url=None)
     app.state.token = token
@@ -72,8 +138,22 @@ def create_app(
     app.state.state_store = state_store
     app.state.activity = activity
     app.state.limiter = limiter
+    app.state.assets = assets
+    app.state.rules = rules
+    app.state.providers = providers
+    app.state.alpaca_keys = alpaca_keys
+    app.state.ai_caller = None
     app.state.feed = feed
     app.state.feed_lock = threading.Lock()
+
+    def selected_provider() -> Provider | None:
+        providers_list, selected_id = providers.load()
+        if not providers_list:
+            return None
+        for provider in providers_list:
+            if provider.id == selected_id:
+                return provider
+        return providers_list[0]
 
     def get_feed() -> Feed:
         with app.state.feed_lock:
@@ -203,6 +283,9 @@ def create_app(
                 "max_daily_loss_percent", old.max_daily_loss_percent
             ),
             trading_mode=old.trading_mode,
+            limits_saved=old.limits_saved
+            or "max_order_size" in changes
+            or "max_daily_loss_percent" in changes,
         )
         app.state.settings_store.save(new)
         app.state.settings = new
@@ -237,6 +320,372 @@ def create_app(
     def kill_bot():
         after = app.state.state_store.halt("kill switch")
         activity.append("safety", "kill switch", {"to": after.value})
+        return state_payload()
+
+    def rules_payload() -> dict[str, Any]:
+        items = []
+        for rule in rules.load():
+            item = dict(rule)
+            item["line"] = rule.get("text") or describe(rule)
+            items.append(item)
+        return {"rules": items}
+
+    @app.get("/api/assets")
+    def get_assets():
+        return {"assets": assets.assets}
+
+    @app.post("/api/assets")
+    def add_asset(update: AssetUpdate):
+        try:
+            result = assets.add(update.symbol, update.asset_class)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
+        activity.append("assets", "asset added", {"symbol": update.symbol.upper()})
+        return {"assets": result}
+
+    @app.delete("/api/assets/{symbol}")
+    def remove_asset(symbol: str):
+        result = assets.remove(symbol)
+        activity.append("assets", "asset removed", {"symbol": symbol.upper()})
+        return {"assets": result}
+
+    @app.get("/api/rules")
+    def get_rules():
+        return rules_payload()
+
+    @app.get("/api/rules/raw")
+    def get_rules_raw():
+        return {"text": rules.raw()}
+
+    @app.put("/api/rules/raw")
+    def put_rules_raw(payload: RawRulesRequest):
+        try:
+            saved = rules.save_raw(payload.text)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
+        activity.append("rules", "rules raw saved", {"count": len(saved)})
+        return rules_payload()
+
+    @app.delete("/api/rules/{rule_id}")
+    def delete_rule(rule_id: str):
+        try:
+            rules.delete(rule_id)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=404)
+        activity.append("rules", "rule deleted", {"id": rule_id})
+        return rules_payload()
+
+    @app.post("/api/rules/{rule_id}/rearm")
+    def rearm_rule(rule_id: str):
+        for rule in rules.load():
+            if rule["id"] != rule_id:
+                continue
+            data = dict(rule)
+            data["status"] = "active"
+            data.pop("executed_at", None)
+            data.pop("order_id", None)
+            rules.update(rule_id, data)
+            activity.append("rules", "rule re-armed", {"id": rule_id})
+            return rules_payload()
+        return JSONResponse({"error": "rule not found"}, status_code=404)
+
+    @app.post("/api/parse")
+    def parse(payload: ParseRequest):
+        provider = selected_provider()
+        if provider is None:
+            return JSONResponse(
+                {"error": "set up an AI provider in Settings first"}, status_code=409
+            )
+        if not provider.model and provider.definition is None:
+            return JSONResponse({"error": "load and choose a model first"}, status_code=409)
+        if payload.rule_id and not any(
+            rule["id"] == payload.rule_id for rule in rules.load()
+        ):
+            return JSONResponse({"error": "rule not found"}, status_code=404)
+        result = parse_sentence(
+            payload.text,
+            provider,
+            assets.assets,
+            caller=app.state.ai_caller,
+        )
+        out = {
+            "status": result.status,
+            "question": result.question,
+            "message": result.message,
+            "rule": result.rule,
+            "line": "",
+        }
+        if result.status == "ok" and result.rule is not None:
+            result.rule["id"] = payload.rule_id or rules.next_id()
+            out["line"] = describe(result.rule)
+        return out
+
+    @app.post("/api/rules/confirm")
+    def confirm_rule(payload: ConfirmRuleRequest):
+        try:
+            rule = Rule.from_json(payload.rule)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
+        existing = {item["id"] for item in rules.load()}
+        try:
+            if rule.id in existing:
+                rules.update(rule.id, rule.to_json())
+                action = "updated"
+            else:
+                rules.add(rule.to_json())
+                action = "saved"
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
+        activity.append(
+            "rules",
+            f"rule {action}",
+            {"id": rule.id, "text": rule.text, "source": payload.source},
+        )
+        out = rules_payload()
+        out["rule"] = rule.to_json()
+        return out
+
+    @app.get("/api/ai/providers")
+    def get_providers():
+        providers_list, selected_id = providers.load()
+        if selected_id not in {item.id for item in providers_list}:
+            selected_id = providers_list[0].id if providers_list else None
+        return {
+            "providers": [item.public() for item in providers_list],
+            "selected_id": selected_id,
+            "presets": PRESETS,
+        }
+
+    @app.post("/api/ai/providers")
+    def save_provider(payload: ProviderRequest):
+        providers_list, selected_id = providers.load()
+        current = next(
+            (item for item in providers_list if item.id == payload.id), None
+        )
+        provider_id = payload.id or f"p_{len(providers_list) + 1:04d}"
+        if any(item.id == provider_id for item in providers_list) and current is None:
+            return JSONResponse({"error": "provider id already exists"}, status_code=422)
+        api_key = payload.api_key
+        if api_key is None and current is not None:
+            api_key = current.api_key
+        try:
+            provider = Provider.from_json(
+                {
+                    "id": provider_id,
+                    "name": payload.name,
+                    "base_url": payload.base_url,
+                    "api_key": api_key or "",
+                    "model": payload.model or "",
+                    "preset": payload.preset,
+                    "definition": payload.definition,
+                }
+            )
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
+        if current is None:
+            providers_list.append(provider)
+        else:
+            index = providers_list.index(current)
+            providers_list[index] = provider
+        selected_id = provider.id
+        providers.save(providers_list, selected_id)
+        activity.append("settings", "AI provider saved", {"name": provider.name})
+        return get_providers()
+
+    @app.delete("/api/ai/providers/{provider_id}")
+    def delete_provider(provider_id: str):
+        providers_list, selected_id = providers.load()
+        remaining = [item for item in providers_list if item.id != provider_id]
+        if len(remaining) == len(providers_list):
+            return JSONResponse({"error": "provider not found"}, status_code=404)
+        if selected_id == provider_id:
+            selected_id = remaining[0].id if remaining else None
+        providers.save(remaining, selected_id)
+        activity.append("settings", "AI provider removed")
+        return get_providers()
+
+    @app.post("/api/ai/providers/{provider_id}/select")
+    def select_provider(provider_id: str):
+        providers_list, _ = providers.load()
+        if not any(item.id == provider_id for item in providers_list):
+            return JSONResponse({"error": "provider not found"}, status_code=404)
+        providers.save(providers_list, provider_id)
+        return get_providers()
+
+    @app.post("/api/ai/providers/{provider_id}/models")
+    def provider_models(provider_id: str):
+        providers_list, _ = providers.load()
+        provider = next((item for item in providers_list if item.id == provider_id), None)
+        if provider is None:
+            return JSONResponse({"error": "provider not found"}, status_code=404)
+        try:
+            return {"models": list_models(provider)}
+        except AiError as error:
+            return JSONResponse({"error": str(error)}, status_code=502)
+
+    @app.post("/api/ai/providers/{provider_id}/test")
+    def provider_test(provider_id: str):
+        providers_list, _ = providers.load()
+        provider = next((item for item in providers_list if item.id == provider_id), None)
+        if provider is None:
+            return JSONResponse({"error": "provider not found"}, status_code=404)
+        if not provider.model and provider.definition is None:
+            return JSONResponse({"error": "load and choose a model first"}, status_code=409)
+        messages = [
+            {"role": "system", "content": "Return one small JSON object."},
+            {
+                "role": "user",
+                "content": "Buy $100 of NVDA when it is 1% above its 5-minute average.",
+            },
+        ]
+        result = check_provider(
+            provider, messages, RULE_SCHEMA, caller=app.state.ai_caller
+        )
+        return result
+
+    @app.post("/api/ai/providers/{provider_id}/parser-tests")
+    def provider_parser_tests(provider_id: str):
+        providers_list, _ = providers.load()
+        provider = next((item for item in providers_list if item.id == provider_id), None)
+        if provider is None:
+            return JSONResponse({"error": "provider not found"}, status_code=404)
+        if not provider.model and provider.definition is None:
+            return JSONResponse({"error": "load and choose a model first"}, status_code=409)
+        cases = [
+            {
+                "name": "simple once rule",
+                "sentence": "Buy $100 of NVDA when it is 1% above its 5-minute average.",
+                "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
+                "expect": "ok",
+            },
+            {
+                "name": "each time",
+                "sentence": "Each time NVDA is at least 0.5% above its 30-minute average, buy $100 of it and sell 30 minutes after buying, one position at a time.",
+                "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
+                "expect": "ok",
+            },
+            {
+                "name": "missing amount",
+                "sentence": "Buy NVDA when it is 1% above its 5-minute average.",
+                "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
+                "expect": "needs_clarification",
+            },
+            {
+                "name": "ambiguous balance",
+                "sentence": "Buy $100 of NVDA with 10% of my balance when it is 1% above its 5-minute average.",
+                "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
+                "expect": "needs_clarification",
+            },
+            {
+                "name": "opinion",
+                "sentence": "Looks like NVDA will go up today.",
+                "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
+                "expect": "needs_clarification",
+            },
+        ]
+        passed = 0
+        results = []
+        for case in cases:
+            result = parse_sentence(
+                case["sentence"],
+                provider,
+                case["assets"],
+                caller=app.state.ai_caller,
+            )
+            ok = result.status == case["expect"]
+            passed += 1 if ok else 0
+            results.append({"name": case["name"], "ok": ok, "status": result.status})
+        return {"passed": passed, "total": len(cases), "results": results}
+
+    @app.post("/api/ai/definition/test")
+    def definition_test(payload: DefinitionTestRequest):
+        try:
+            return check_definition(
+                payload.definition, payload.api_key, payload.model
+            )
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
+        except AiError as error:
+            return JSONResponse({"error": str(error)}, status_code=502)
+
+    @app.get("/api/connections/alpaca")
+    def get_alpaca_connection():
+        keys = alpaca_keys.load()
+        return {**keys.public(), "account_id": app.state.state_store.account_id}
+
+    @app.post("/api/connections/alpaca")
+    def save_alpaca_connection(payload: AlpacaKeyUpdate):
+        if app.state.state_store.state == BotState.RUNNING:
+            return JSONResponse(
+                {"error": "pause the bot before changing Alpaca keys"}, status_code=409
+            )
+        key_id = payload.key_id.strip()
+        secret = payload.secret.strip()
+        if bool(key_id) != bool(secret):
+            return JSONResponse(
+                {"error": "both key ID and secret are required"}, status_code=422
+            )
+        keys = AlpacaKeys(key_id=key_id, secret=secret, paper=payload.paper)
+        alpaca_keys.save(keys)
+        if keys.key_id:
+            os.environ["ALPACA_API_KEY"] = keys.key_id
+            os.environ["ALPACA_API_SECRET"] = keys.secret
+        else:
+            os.environ["ALPACA_API_KEY"] = ""
+            os.environ["ALPACA_API_SECRET"] = ""
+        os.environ["ALPACA_PAPER"] = "true" if keys.paper else "false"
+        account_cache["at"] = 0.0
+        account_cache["value"] = None
+        activity.append(
+            "safety",
+            "Alpaca keys changed",
+            {"paper": keys.paper, "account_id": app.state.state_store.account_id},
+        )
+        return {**keys.public(), "account_id": app.state.state_store.account_id}
+
+    @app.post("/api/trading-mode")
+    def set_trading_mode(payload: TradingModeRequest):
+        if payload.mode not in {"paper", "live"}:
+            return JSONResponse({"error": "mode must be paper or live"}, status_code=422)
+        old = app.state.settings
+        if payload.mode == "live":
+            keys = alpaca_keys.load()
+            if not keys.key_id or not keys.secret or keys.paper:
+                return JSONResponse(
+                    {"error": "save a live Alpaca key first"}, status_code=409
+                )
+            if not old.limits_saved:
+                return JSONResponse(
+                    {"error": "save the safety limits first"}, status_code=409
+                )
+            if payload.typed != "LIVE":
+                return JSONResponse({"error": "type LIVE to confirm"}, status_code=409)
+            if (
+                app.state.state_store.account_id
+                and payload.account_id
+                and payload.account_id != app.state.state_store.account_id
+            ):
+                return JSONResponse(
+                    {"error": "account ID does not match"}, status_code=409
+                )
+        new = Settings(
+            plan=old.plan,
+            request_cap=old.request_cap,
+            max_order_size=old.max_order_size,
+            max_daily_loss_percent=old.max_daily_loss_percent,
+            trading_mode=payload.mode,
+            limits_saved=old.limits_saved,
+        )
+        app.state.settings_store.save(new)
+        app.state.settings = new
+        app.state.state_store.settings = new
+        if payload.mode == "live":
+            app.state.state_store.pause()
+        activity.append(
+            "safety",
+            "trading mode changed",
+            {"before": old.trading_mode, "after": payload.mode},
+        )
         return state_payload()
 
     @app.get("/spike/config")

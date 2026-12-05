@@ -83,6 +83,7 @@ class Settings:
     max_order_size: Decimal = Decimal("500")
     max_daily_loss_percent: Decimal = Decimal("2")
     trading_mode: str = TradingMode.PAPER.value
+    limits_saved: bool = False
 
     @property
     def limits(self) -> SafetyLimits:
@@ -97,6 +98,7 @@ class Settings:
             "max_order_size": str(self.max_order_size),
             "max_daily_loss_percent": str(self.max_daily_loss_percent),
             "trading_mode": self.trading_mode,
+            "limits_saved": self.limits_saved,
         }
 
 
@@ -107,6 +109,7 @@ def _normalise_settings(settings: Settings) -> Settings:
         settings.request_cap = PLAN_CAPS[settings.plan]
     if settings.trading_mode not in {mode.value for mode in TradingMode}:
         settings.trading_mode = TradingMode.PAPER.value
+    settings.limits_saved = bool(settings.limits_saved)
     if not settings.max_order_size.is_finite() or settings.max_order_size <= 0:
         settings.max_order_size = Decimal("500")
     if (
@@ -132,6 +135,7 @@ class SettingsStore:
                 max_order_size=as_decimal(data.get("max_order_size", "500")),
                 max_daily_loss_percent=as_decimal(data.get("max_daily_loss_percent", "2")),
                 trading_mode=str(data.get("trading_mode", TradingMode.PAPER.value)),
+                limits_saved=bool(data.get("limits_saved", False)),
             )
 
             env_plan = os.environ.get("TDPRT_PLAN")

@@ -1,0 +1,312 @@
+{
+  "cases": [
+    {
+      "name": "5.1 ambiguous or",
+      "sentence": "There is a high chance NVIDIA goes up today. Buy as soon as the price goes 1% above 200, or above the average of the last 5 minutes.",
+      "ai": {
+        "status": "needs_clarification",
+        "question": "Should the trigger use the fixed 200 price or the 5-minute average?"
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "Which price"
+      }
+    },
+    {
+      "name": "5.2 scan rule",
+      "sentence": "Check these 10 stocks every 5 minutes. If the current price is at least 1% above the average from 10 minutes ago (the next 5-minute window), buy $100 of each stock that qualifies.",
+      "ai": {
+        "status": "error",
+        "message": "Scan rules are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "Scan rules"
+      }
+    },
+    {
+      "name": "5.3 chained rule",
+      "sentence": "One asset at a time. Sell everything currently invested in NVDA if the price from 5 minutes ago is higher than the current price by 1.5%. Buy any asset with the sold value if its price has increased at least 0.5% from the 10-to-5-minute average. Sell that too if it drops 1% from the bought value.",
+      "ai": {
+        "status": "error",
+        "message": "Chained rules are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "Chained rules"
+      }
+    },
+    {
+      "name": "5.4 trailing stop example has no amount",
+      "sentence": "Looks like there is a high chance NVDA goes up. Invest as soon as you see an increase of 1% from the last 1-hour average, and sell as soon as it drops 1% from the highest point.",
+      "ai": {
+        "status": "error",
+        "message": "Trailing stops are not supported yet."
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "amount"
+      }
+    },
+    {
+      "name": "5.5 continuous balance sentence",
+      "sentence": "Sell if any asset loses 1% from the last 10 to 5 minute average. Once the brokerage account has at least $100, buy assets that have increased 1% from the last 10 to 5 minute average, using 10% of the brokerage account balance, until the balance is under $35.",
+      "ai": {
+        "status": "error",
+        "message": "Continuous balance rules are not supported yet."
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "cash"
+      }
+    },
+    {
+      "name": "5.6 profit target",
+      "sentence": "Sell if it goes 3% above my buy price.",
+      "ai": {
+        "status": "error",
+        "message": "Profit-target rules are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "Profit-target"
+      }
+    },
+    {
+      "name": "5.6 fixed time exit",
+      "sentence": "Sell everything at 3:45 PM.",
+      "ai": {
+        "status": "error",
+        "message": "Time exits are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "Time exits"
+      }
+    },
+    {
+      "name": "5.6 before-the-close exit",
+      "sentence": "Sell 10 minutes before the close.",
+      "ai": {
+        "status": "error",
+        "message": "Time exits are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "Time exits"
+      }
+    },
+    {
+      "name": "5.6 hold-time exit",
+      "sentence": "Sell 30 minutes after buying.",
+      "ai": {
+        "status": "error",
+        "message": "Standalone hold-time exits are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "hold-time"
+      }
+    },
+    {
+      "name": "5.7 whole-position sell",
+      "sentence": "Sell everything I have in NVDA.",
+      "ai": {
+        "status": "error",
+        "message": "Whole-position sells are not supported yet."
+      },
+      "expect": {
+        "status": "error",
+        "message": "Whole-position"
+      }
+    },
+    {
+      "name": "16.2.5 each time template",
+      "sentence": "Each time NVDA is at least 0.5% above its 30-minute average, buy $100 of it and sell 30 minutes after buying, one position at a time.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "asset_class": "stock",
+          "mode": "continuous",
+          "max_open_positions": 1,
+          "condition": {
+            "compare": "current_price",
+            "against": "avg_price_window",
+            "window_minutes": 30,
+            "min_increase_pct": 0.5
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          },
+          "exit": {
+            "type": "hold_minutes",
+            "minutes": 30
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "mode": "continuous",
+          "max_open_positions": 1,
+          "exit": {
+            "type": "hold_minutes",
+            "minutes": 30
+          }
+        }
+      }
+    },
+    {
+      "name": "simple once rule",
+      "sentence": "Buy $100 of NVDA when it is 1% above its 5-minute average.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "asset_class": "stock",
+          "mode": "once",
+          "condition": {
+            "compare": "current_price",
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "mode": "once",
+          "condition": {
+            "compare": "current_price",
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": "1"
+          }
+        }
+      }
+    },
+    {
+      "name": "each time without hold",
+      "sentence": "Each time NVDA is at least 0.5% above its 30-minute average, buy $100 of it, one position at a time.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "asset_class": "stock",
+          "mode": "continuous",
+          "max_open_positions": 1,
+          "condition": {
+            "compare": "current_price",
+            "against": "avg_price_window",
+            "window_minutes": 30,
+            "min_increase_pct": 0.5
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "mode": "continuous",
+          "max_open_positions": 1
+        }
+      }
+    },
+    {
+      "name": "bad missing amount",
+      "sentence": "Buy NVDA when it is 1% above its 5-minute average.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy"
+          }
+        }
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "amount"
+      }
+    },
+    {
+      "name": "bad opinion sentence",
+      "sentence": "Looks like NVDA will go up today.",
+      "ai": {
+        "status": "needs_clarification",
+        "question": "There is no condition or action to save. What should the rule do?"
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "no action"
+      }
+    },
+    {
+      "name": "bad ambiguous balance",
+      "sentence": "Buy $100 of NVDA with 10% of my balance when it is 1% above its 5-minute average.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "cash"
+      }
+    },
+    {
+      "name": "bad asset not in the box",
+      "sentence": "Buy $100 of TSLA when it is 1% above its 5-minute average.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "TSLA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "error",
+        "message": "asset box"
+      }
+    }
+  ]
+}

@@ -5,8 +5,11 @@
 
 # Runtime data (normally kept in AppData)
 app-data/
+TDPRT-data/
 bar-cache/
 *.log
+secrets.json
+providers.json
 
 # Python
 __pycache__/

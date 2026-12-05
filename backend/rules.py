@@ -19,6 +19,12 @@ def _decimal(value: Any, field_name: str) -> Decimal:
     return number
 
 
+def _reject_unknown(data: dict[str, Any], allowed: set[str], name: str) -> None:
+    extra = sorted(set(data) - allowed)
+    if extra:
+        raise ValueError(f"unknown {name} field: {extra[0]}")
+
+
 @dataclass(frozen=True)
 class Bar:
     symbol: str
@@ -127,6 +133,12 @@ class Action:
 
 
 @dataclass(frozen=True)
+class Exit:
+    type: str
+    minutes: int
+
+
+@dataclass(frozen=True)
 class Rule:
     id: str
     symbol: str
@@ -134,15 +146,45 @@ class Rule:
     mode: str
     condition: Condition
     action: Action
+    text: str = ""
+    max_open_positions: int | None = None
+    exit: Exit | None = None
+    parsed_by: str | None = None
+    status: str = "active"
+    created_at: str | None = None
+    executed_at: str | None = None
+    order_id: str | None = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "Rule":
         if not isinstance(data, dict):
             raise ValueError("rule must be a JSON object")
-        if data.get("type") != "trigger":
+        _reject_unknown(
+            data,
+            {
+                "id",
+                "type",
+                "text",
+                "symbol",
+                "asset_class",
+                "mode",
+                "condition",
+                "action",
+                "max_open_positions",
+                "exit",
+                "parsed_by",
+                "status",
+                "created_at",
+                "executed_at",
+                "order_id",
+            },
+            "rule",
+        )
+        if data.get("type", "trigger") != "trigger":
             raise ValueError("only trigger rules are supported")
-        if data.get("mode", "once") != "once":
-            raise ValueError("only once mode is supported")
+        mode = data.get("mode", "once")
+        if mode not in {"once", "continuous"}:
+            raise ValueError("mode must be once or continuous")
         asset_class = data.get("asset_class", "stock")
         if asset_class not in {"stock", "crypto"}:
             raise ValueError("asset_class must be stock or crypto")
@@ -153,6 +195,11 @@ class Rule:
         condition_data = data.get("condition")
         if not isinstance(condition_data, dict):
             raise ValueError("condition is required")
+        _reject_unknown(
+            condition_data,
+            {"compare", "against", "window_minutes", "min_increase_pct"},
+            "condition",
+        )
         if condition_data.get("compare", "current_price") != "current_price":
             raise ValueError("condition compare must be current_price")
         if condition_data.get("against") != "avg_price_window":
@@ -174,21 +221,92 @@ class Rule:
         action_data = data.get("action")
         if not isinstance(action_data, dict):
             raise ValueError("action is required")
+        _reject_unknown(action_data, {"side", "notional_usd"}, "action")
         side = action_data.get("side")
         if side != "buy":
             raise ValueError("only buy actions are supported")
-        notional_usd = _decimal(action_data.get("notional_usd", 0), "notional_usd")
+        if "notional_usd" not in action_data:
+            raise ValueError("notional_usd is required")
+        notional_usd = _decimal(action_data["notional_usd"], "notional_usd")
         if notional_usd <= 0:
             raise ValueError("notional_usd must be positive")
+
+        max_open_positions = data.get("max_open_positions")
+        if max_open_positions is not None:
+            try:
+                max_open_positions = int(max_open_positions)
+            except (TypeError, ValueError) as error:
+                raise ValueError("max_open_positions must be an integer") from error
+            if max_open_positions < 1:
+                raise ValueError("max_open_positions must be at least 1")
+
+        exit_data = data.get("exit")
+        exit_rule = None
+        if exit_data is not None:
+            if not isinstance(exit_data, dict):
+                raise ValueError("exit must be an object")
+            _reject_unknown(exit_data, {"type", "minutes"}, "exit")
+            if exit_data.get("type") != "hold_minutes":
+                raise ValueError("only hold_minutes exits are supported")
+            try:
+                minutes = int(exit_data.get("minutes", 0))
+            except (TypeError, ValueError) as error:
+                raise ValueError("exit minutes must be an integer") from error
+            if minutes <= 0:
+                raise ValueError("exit minutes must be positive")
+            exit_rule = Exit("hold_minutes", minutes)
+
+        status = str(data.get("status", "active"))
+        if status not in {"active", "executed", "failed", "stopped"}:
+            raise ValueError("unknown rule status")
 
         return cls(
             id=str(data.get("id", "r_0001")),
             symbol=symbol,
             asset_class=asset_class,
-            mode="once",
+            mode=mode,
             condition=Condition(window_minutes, min_increase_pct),
             action=Action("buy", notional_usd),
+            text=str(data.get("text", "")),
+            max_open_positions=max_open_positions,
+            exit=exit_rule,
+            parsed_by=data.get("parsed_by"),
+            status=status,
+            created_at=data.get("created_at"),
+            executed_at=data.get("executed_at"),
+            order_id=data.get("order_id"),
         )
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": "trigger",
+            "text": self.text,
+            "symbol": self.symbol,
+            "asset_class": self.asset_class,
+            "mode": self.mode,
+            "condition": {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": self.condition.window_minutes,
+                "min_increase_pct": str(self.condition.min_increase_pct),
+            },
+            "action": {
+                "side": self.action.side,
+                "notional_usd": str(self.action.notional_usd),
+            },
+            "max_open_positions": self.max_open_positions,
+            "exit": (
+                {"type": self.exit.type, "minutes": self.exit.minutes}
+                if self.exit
+                else None
+            ),
+            "parsed_by": self.parsed_by,
+            "status": self.status,
+            "created_at": self.created_at,
+            "executed_at": self.executed_at,
+            "order_id": self.order_id,
+        }
 
 
 @dataclass(frozen=True)
@@ -207,6 +325,8 @@ def evaluate_rule(
     now: datetime,
     current_price: Decimal | None = None,
 ) -> Decision:
+    if rule.action.side != "buy":
+        raise ValueError("only buy rules are evaluated")
     expected = rule.condition.window_minutes
     if session_key(now, rule.asset_class) is None:
         return Decision(False, "market closed", current_price, None, 0, expected)
@@ -312,6 +432,8 @@ class ReplayResult:
 def replay(
     rule: Rule, bars: list[Bar], broker: FakeBroker | None = None
 ) -> ReplayResult:
+    if rule.mode != "once":
+        raise ValueError("replay supports once mode only")
     broker = broker if broker is not None else FakeBroker()
     series = sorted(
         (item for item in bars if item.symbol == rule.symbol), key=lambda item: item.start

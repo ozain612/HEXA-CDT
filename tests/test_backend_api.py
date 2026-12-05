@@ -120,3 +120,138 @@ def test_settings_update_is_saved_and_logged(client, tmp_path):
 
     response = client.put("/api/settings", json={"plan": "not-a-plan"})
     assert response.status_code == 422
+
+
+def _mock_provider(client, rule):
+    client.app.state.ai_caller = (
+        lambda messages, response_format: json.dumps({"status": "ok", "rule": rule})
+    )
+    response = client.post(
+        "/api/ai/providers",
+        json={
+            "name": "Mock",
+            "base_url": "https://example.com/v1",
+            "api_key": "secret-key",
+            "model": "mock",
+        },
+    )
+    assert response.status_code == 200
+    response = client.post("/api/assets", json={"symbol": "NVDA"})
+    assert response.status_code == 200
+
+
+def _nvda_rule(symbol="NVDA", notional=100):
+    return {
+        "type": "trigger",
+        "symbol": symbol,
+        "asset_class": "stock",
+        "mode": "once",
+        "condition": {
+            "compare": "current_price",
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1,
+        },
+        "action": {"side": "buy", "notional_usd": notional},
+    }
+
+
+def test_parse_confirm_and_raw_round_trip(client, tmp_path):
+    _mock_provider(client, _nvda_rule())
+    response = client.post(
+        "/api/parse",
+        json={"text": "Buy $100 of NVDA when it is 1% above its 5-minute average."},
+    )
+    assert response.status_code == 200
+    parsed = response.json()
+    assert parsed["status"] == "ok"
+    assert parsed["rule"]["id"] == "r_0001"
+    assert parsed["rule"]["parsed_by"] == "Mock:mock"
+
+    assert client.get("/api/rules").json()["rules"] == []
+
+    saved = client.post("/api/rules/confirm", json={"rule": parsed["rule"]})
+    assert saved.status_code == 200
+    assert saved.json()["rules"][0]["id"] == "r_0001"
+
+    raw = client.get("/api/rules/raw").json()["text"]
+    assert "r_0001" in raw
+    assert "Buy $100 of NVDA" in raw
+
+    broken = client.put("/api/rules/raw", json={"text": '{"rules": [{"symbol": "NVDA"}]}'})
+    assert broken.status_code == 422
+    assert "r_0001" in client.get("/api/rules/raw").json()["text"]
+
+    activity = (tmp_path / "activity.jsonl").read_text(encoding="utf-8")
+    assert "secret-key" not in activity
+
+
+def test_parse_rejects_missing_amount_and_asset_outside_box(client):
+    _mock_provider(client, _nvda_rule(symbol="TSLA"))
+
+    missing = client.post(
+        "/api/parse",
+        json={"text": "Buy NVDA when it is 1% above its 5-minute average."},
+    ).json()
+    assert missing["status"] == "needs_clarification"
+    assert "amount" in missing["question"]
+
+    outside = client.post(
+        "/api/parse",
+        json={"text": "Buy $100 of TSLA when it is 1% above its 5-minute average."},
+    ).json()
+    assert outside["status"] == "error"
+    assert "asset box" in outside["message"]
+    assert client.get("/api/rules").json()["rules"] == []
+
+
+def test_ai_provider_key_is_masked(client):
+    _mock_provider(client, _nvda_rule())
+    data = client.get("/api/ai/providers").json()
+    assert data["providers"][0]["key_preview"] == "saved"
+    assert "secret-key" not in json.dumps(data)
+    assert "api_key" not in data["providers"][0]
+
+
+def test_alpaca_keys_are_masked_and_only_change_when_paused(client, tmp_path):
+    response = client.post(
+        "/api/connections/alpaca",
+        json={"key_id": "PKTEST", "secret": "SECRET", "paper": True},
+    )
+    assert response.status_code == 200
+    assert response.json()["key_set"] is True
+    assert "SECRET" not in json.dumps(client.get("/api/connections/alpaca").json())
+
+    client.post("/api/control/resume")
+    blocked = client.post(
+        "/api/connections/alpaca",
+        json={"key_id": "PK2", "secret": "S2", "paper": True},
+    )
+    assert blocked.status_code == 409
+
+    saved = json.loads((tmp_path / "secrets.json").read_text(encoding="utf-8"))
+    assert saved["key_id"] == "PKTEST"
+
+
+def test_live_mode_guards(client):
+    assert client.post("/api/trading-mode", json={"mode": "live"}).status_code == 409
+
+    client.post(
+        "/api/connections/alpaca",
+        json={"key_id": "LIVE", "secret": "SECRET", "paper": False},
+    )
+    assert client.post("/api/trading-mode", json={"mode": "live"}).status_code == 409
+
+    client.put("/api/settings", json={"max_order_size": "400"})
+    response = client.post(
+        "/api/trading-mode", json={"mode": "live", "typed": "live"}
+    )
+    assert response.status_code == 409
+    assert client.get("/api/settings").json()["trading_mode"] == "paper"
+
+
+def test_parser_tests_endpoint_runs_small_set(client):
+    _mock_provider(client, _nvda_rule())
+    data = client.post("/api/ai/providers/p_0001/parser-tests").json()
+    assert data["total"] == 5
+    assert data["passed"] == 5
