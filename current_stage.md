@@ -1,6 +1,6 @@
 # Current Stage
 
-STOPPED at milestone 3. The parser, confirmation pipeline, AI provider settings, Rules/Rules (Raw) tabs and safety/trading-mode card are implemented on branch `milestone-3-parser`. The work is not committed. Milestone 4 has not been started because 0b is still open.
+STOPPED at milestone 3. The parser, confirmation pipeline, AI provider settings, Rules/Rules (Raw) tabs and safety/trading-mode card are committed on branch `milestone-3-parser` (`63a0fee`). Milestone 4 has not been started because 0b is still open.
 
 ## Done
 
@@ -31,7 +31,6 @@ STOPPED at milestone 3. The parser, confirmation pipeline, AI provider settings,
 
 ## Remaining
 
-- Commit milestone 3 when asked.
 - Manual desktop smoke of the new panels, including Command confirm, Rules edit/update/re-arm/delete, model loading and a real provider test.
 - 0b real paper-stream latency still needs US market hours.
 - Human review is still required for key handling, local API protection and the safety/trading-mode paths.
@@ -50,4 +49,4 @@ Do not start milestone 4. Close 0b during market hours first, or get approval to
 STOPPED at: milestone 3
 Done: parser, confirmation, Rules/Rules (Raw), Settings safety and trading mode, AI provider/API editor, tests.
 Not verified: desktop GUI smoke, real AI call, live opt-in end-to-end, 0b market-hours latency.
-Needs from me: approval to commit milestone 3, decision on the balance question, and a manual GUI smoke or permission to run it.
+Needs from me: decision on the balance question, and a manual GUI smoke or permission to run it.
