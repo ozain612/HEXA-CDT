@@ -1,48 +1,168 @@
-﻿import { useEffect, useState } from "react";
+﻿import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
+import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
 import {
   DockviewReact,
   themeDark,
   themeLight,
   type DockviewApi,
-  type DockviewReadyEvent,
   type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
+import {
+  CandlestickSeries,
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  type UTCTimestamp,
+} from "lightweight-charts";
 import "./App.css";
 
-type BackendInfo = {
-  port: number;
-  token: string;
+type WorkspaceKey =
+  | "assets"
+  | "rules"
+  | "rules-raw"
+  | "activity"
+  | "settings"
+  | "recommendations"
+  | "analysis";
+
+type Layout = {
+  windows: Record<string, WorkspaceKey[]>;
+  command_window: string | null;
+  command_width: number;
+  menu_collapsed: boolean;
 };
 
-type WorkspaceKey = "command" | "rules" | "activity";
+type Actions = {
+  move: (workspace: WorkspaceKey, target: string) => void;
+  close: (workspace: WorkspaceKey) => void;
+  focus: (workspace: WorkspaceKey) => void;
+  reset: () => void;
+  ejectCommand: () => void;
+  restoreCommand: () => void;
+  focusCommand: () => void;
+  setCommandWidth: (width: number) => void;
+  setMenuCollapsed: (collapsed: boolean) => void;
+};
 
-const WORKSPACES: Record<WorkspaceKey, { title: string; body: string }> = {
-  command: {
-    title: "Command",
-    body: "Type a plain-English rule here. The parser and confirmation flow arrive in a later milestone.",
+type StreamEvent = {
+  type: string;
+  source?: string;
+  detail?: string;
+  symbol?: string;
+  price?: number;
+  trade_time_ms?: number;
+  sent_ms?: number;
+};
+
+type ShellContextValue = { layout: Layout; actions: Actions; label: string };
+
+const MAIN = "main";
+
+const WORKSPACES: {
+  key: WorkspaceKey;
+  title: string;
+  group: "Trading" | "Research";
+  body: string;
+}[] = [
+  {
+    key: "assets",
+    title: "Assets",
+    group: "Trading",
+    body: "Select which assets the bot may trade. The spike chart shows paper trades and latency.",
   },
-  rules: {
+  {
+    key: "rules",
     title: "Rules",
+    group: "Trading",
     body: "Saved rules will appear here, one plain sentence per line.",
   },
-  activity: {
+  {
+    key: "rules-raw",
+    title: "Rules (Raw)",
+    group: "Trading",
+    body: "The machine-readable rules the bot reads, shown read-only.",
+  },
+  {
+    key: "activity",
     title: "Activity",
+    group: "Trading",
     body: "The bot's orders, waiting reasons and safety events will appear here.",
   },
-};
+  {
+    key: "settings",
+    title: "Settings",
+    group: "Trading",
+    body: "Connections, safety limits and trading mode arrive with the settings milestone.",
+  },
+  {
+    key: "recommendations",
+    title: "Recommendations",
+    group: "Research",
+    body: "Today's hot assets, found from the news, arrive with the research module.",
+  },
+  {
+    key: "analysis",
+    title: "Asset analysis",
+    group: "Research",
+    body: "Manual profile backtests arrive with the research module. No AI is used here.",
+  },
+];
 
-function metaFor(workspace: string) {
-  return WORKSPACES[workspace as WorkspaceKey] ?? {
-    title: workspace,
-    body: "Unknown workspace.",
-  };
+const TRADING = WORKSPACES.filter((item) => item.group === "Trading");
+const RESEARCH = WORKSPACES.filter((item) => item.group === "Research");
+const ShellContext = createContext<ShellContextValue | null>(null);
+const components = { workspace: WorkspacePanel };
+
+function metaFor(key: string) {
+  return (
+    WORKSPACES.find((item) => item.key === key) ?? {
+      key: key as WorkspaceKey,
+      title: key,
+      group: "Trading" as const,
+      body: "Unknown workspace.",
+    }
+  );
+}
+
+function windowLabel() {
+  try {
+    return getCurrentWindow().label;
+  } catch {
+    return MAIN;
+  }
+}
+
+function isExtra(label: string) {
+  return label.startsWith("extra-");
+}
+
+function windowName(layout: Layout, label: string) {
+  if (label === MAIN) return "Main window";
+  if (label === layout.command_window) return "Command";
+  const keys = layout.windows[label] ?? [];
+  if (keys.length === 0) return "Window";
+  if (keys.length === 1) return metaFor(keys[0]).title;
+  return `${metaFor(keys[0]).title} + ${keys.length - 1}`;
+}
+
+function useShell() {
+  const value = useContext(ShellContext);
+  if (!value) throw new Error("shell context is missing");
+  return value;
 }
 
 function useBackendStatus() {
-  const [info, setInfo] = useState<BackendInfo | null>(null);
   const [status, setStatus] = useState("starting");
 
   useEffect(() => {
@@ -52,19 +172,18 @@ function useBackendStatus() {
     const tick = async () => {
       if (!alive) return;
       try {
-        const next = await invoke<BackendInfo | null>("backend_info");
+        const info = await invoke<{ port: number; token: string } | null>(
+          "backend_info",
+        );
         if (!alive) return;
-        if (!next) {
+        if (!info) {
           setStatus("starting");
         } else {
-          setInfo(next);
           const response = await fetch(
-            `http://127.0.0.1:${next.port}/health`,
-            { headers: { "X-TDPRT-Token": next.token } },
+            `http://127.0.0.1:${info.port}/health`,
+            { headers: { "X-TDPRT-Token": info.token } },
           );
-          if (alive) {
-            setStatus(response.ok ? "connected" : `error ${response.status}`);
-          }
+          if (alive) setStatus(response.ok ? "connected" : `error ${response.status}`);
         }
       } catch {
         if (alive) setStatus("unreachable");
@@ -79,76 +198,39 @@ function useBackendStatus() {
     };
   }, []);
 
-  return { info, status };
+  return status;
 }
 
-function BackendStatus() {
-  const { info, status } = useBackendStatus();
-  return (
-    <span className={`backend-status backend-${status.replace(/ /g, "-")}`}>
-      Backend: {status}
-      {info ? ` - 127.0.0.1:${info.port}` : ""}
-    </span>
-  );
-}
+function useLayout() {
+  const [layout, setLayout] = useState<Layout>({
+    windows: {},
+    command_window: null,
+    command_width: 340,
+    menu_collapsed: false,
+  });
 
-function WorkspaceContent({
-  workspace,
-  canPopOut = false,
-}: {
-  workspace: string;
-  canPopOut?: boolean;
-}) {
-  const meta = metaFor(workspace);
-  const [error, setError] = useState("");
-
-  async function popOut() {
-    try {
-      await invoke("open_workspace_window", {
-        workspace,
-        title: meta.title,
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    invoke<Layout>("layout_state")
+      .then((next) => {
+        if (alive) setLayout(next);
+      })
+      .catch(() => undefined);
+    (async () => {
+      const off = await listen<Layout>("layout-changed", (event) => {
+        if (alive) setLayout(event.payload);
       });
-    } catch (value) {
-      setError(String(value));
-    }
-  }
+      if (!alive) off();
+      else unlisten = off;
+    })();
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
 
-  return (
-    <section className="workspace">
-      <div className="workspace-header">
-        <h2>{meta.title}</h2>
-        {canPopOut && (
-          <button type="button" onClick={popOut}>
-            Pop out as native window
-          </button>
-        )}
-      </div>
-      <p>{meta.body}</p>
-      {error && <p className="error">{error}</p>}
-      <p className="muted">
-        Milestone 0a spike: floating workspace windows, drag one outside this
-        window to open it natively, bundled Python sidecar and token-protected
-        local API.
-      </p>
-    </section>
-  );
-}
-
-function WorkspacePanel(
-  props: IDockviewPanelProps<{ workspace: WorkspaceKey }>,
-) {
-  return <WorkspaceContent workspace={props.params.workspace} canPopOut />;
-}
-
-function poppedWorkspace() {
-  const fromUrl = new URLSearchParams(window.location.search).get("workspace");
-  if (fromUrl) return fromUrl;
-  try {
-    const label = getCurrentWindow().label;
-    return label.startsWith("workspace-") ? label.slice("workspace-".length) : null;
-  } catch {
-    return null;
-  }
+  return layout;
 }
 
 function useOsDark() {
@@ -165,175 +247,575 @@ function useOsDark() {
   return dark;
 }
 
-function App() {
+function DataSpikeChart() {
+  const box = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const candleRef = useRef<{ time: UTCTimestamp; open: number; high: number; low: number; close: number } | null>(null);
+  const [source, setSource] = useState("starting");
+  const [detail, setDetail] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [receiptMs, setReceiptMs] = useState<number | null>(null);
+  const [drawMs, setDrawMs] = useState<number | null>(null);
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    if (!box.current) return;
+    const chart = createChart(box.current, {
+      autoSize: true,
+      layout: { attributionLogo: true, background: { color: "transparent" }, textColor: "#888" },
+      grid: { vertLines: { color: "rgba(128,128,128,0.15)" }, horzLines: { color: "rgba(128,128,128,0.15)" } },
+      timeScale: { timeVisible: true, secondsVisible: true },
+    });
+    const series = chart.addSeries(CandlestickSeries);
+    chartRef.current = chart;
+    seriesRef.current = series;
+    return () => {
+      chart.remove();
+      chartRef.current = null;
+      seriesRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    const run = async () => {
+      while (alive) {
+        try {
+          const info = await invoke<{ port: number; token: string } | null>("backend_info");
+          if (!alive) return;
+          if (!info) {
+            await new Promise((r) => setTimeout(r, 500));
+            continue;
+          }
+          const headers = { "X-TDPRT-Token": info.token };
+          const config = await fetch(`http://127.0.0.1:${info.port}/spike/config`, { headers }).then((r) => r.json());
+          if (!alive) return;
+          if (config.symbol) setSymbol(config.symbol);
+          setDetail(config.has_secret ? "Alpaca key+secret configured" : "Alpaca secret missing; using simulated stream");
+          const response = await fetch(`http://127.0.0.1:${info.port}/spike/stream`, {
+            headers,
+            signal: controller.signal,
+          });
+          if (!response.body) throw new Error("no stream body");
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (alive) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split("\n\n");
+            buffer = parts.pop() ?? "";
+            for (const part of parts) {
+              const line = part.split("\n").find((l) => l.startsWith("data: "));
+              if (!line) continue;
+              const event = JSON.parse(line.slice(6)) as StreamEvent;
+              if (event.type === "status") {
+                setSource(event.source ?? "unknown");
+                if (event.detail) setDetail(event.detail);
+                continue;
+              }
+              if (event.type !== "trade" || typeof event.price !== "number") continue;
+              const receivedAt = Date.now();
+              const tradeTime = event.trade_time_ms ?? receivedAt;
+              const receipt = Math.max(0, receivedAt - tradeTime);
+              if (event.symbol) setSymbol(event.symbol);
+              const time = Math.floor(tradeTime / 1000) as UTCTimestamp;
+              const minute = (Math.floor(time / 60) * 60) as UTCTimestamp;
+              const current = candleRef.current;
+              const next =
+                !current || current.time !== minute
+                  ? { time: minute, open: event.price, high: event.price, low: event.price, close: event.price }
+                  : {
+                      ...current,
+                      high: Math.max(current.high, event.price),
+                      low: Math.min(current.low, event.price),
+                      close: event.price,
+                    };
+              candleRef.current = next;
+              seriesRef.current?.update(next);
+              const drawnAt = performance.now();
+              requestAnimationFrame(() => {
+                if (!alive) return;
+                setReceiptMs(receipt);
+                setDrawMs(Math.max(0, performance.now() - drawnAt));
+                setCount((n) => n + 1);
+              });
+            }
+          }
+        } catch {
+          if (!alive) return;
+          setSource("disconnected");
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
+    };
+    void run();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, []);
+
+  return (
+    <div className="data-spike">
+      <div className="data-spike-meta">
+        <span>Source: {source}</span>
+        <span>Symbol: {symbol || "--"}</span>
+        <span>Trades: {count}</span>
+        <span>Trade-to-receipt: {receiptMs === null ? "--" : `${receiptMs} ms`}</span>
+        <span>Receipt-to-draw: {drawMs === null ? "--" : `${drawMs.toFixed(1)} ms`}</span>
+      </div>
+      <p className="data-spike-detail">{detail}</p>
+      <div className="chart-box" ref={box} aria-label="Live price chart" />
+      <p className="chart-attrib">
+        <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">
+          Charting by TradingView
+        </a>
+        {" · Lightweight Charts (Apache-2.0)"}
+      </p>
+    </div>
+  );
+}
+
+function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
+  const { layout, actions, label } = useShell();
+  const meta = metaFor(workspace);
+  const [error, setError] = useState("");
+  const otherWindows = Object.keys(layout.windows).filter(
+    (window) => window !== label && window !== layout.command_window,
+  );
+  const aloneInExtra = isExtra(label) && (layout.windows[label]?.length ?? 0) === 1;
+
+  const run = (operation: () => void) => {
+    setError("");
+    operation();
+  };
+
+  return (
+    <section className="workspace">
+      <div className="workspace-header">
+        <h2>{meta.title}</h2>
+        <div className="workspace-actions">
+          {otherWindows.length > 0 && (
+            <select
+              aria-label={`Move ${meta.title} to`}
+              value=""
+              onChange={(event) => {
+                const target = event.target.value;
+                if (target) run(() => actions.move(workspace, target));
+              }}
+            >
+              <option value="">Move to</option>
+              {otherWindows.map((window) => (
+                <option key={window} value={window}>
+                  {windowName(layout, window)}
+                </option>
+              ))}
+              <option value="new">New window</option>
+            </select>
+          )}
+          <button
+            type="button"
+            disabled={aloneInExtra}
+            title={aloneInExtra ? "already alone in its window" : "Eject"}
+            onClick={() => run(() => actions.move(workspace, "new"))}
+          >
+            Eject
+          </button>
+          <button type="button" onClick={() => run(() => actions.close(workspace))}>
+            Close
+          </button>
+        </div>
+      </div>
+      <p>{meta.body}</p>
+      {workspace === "assets" && <DataSpikeChart />}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+function WorkspacePanel(props: IDockviewPanelProps<{ workspace: WorkspaceKey }>) {
+  return <WorkspaceContent workspace={props.params.workspace} />;
+}
+
+function WorkArea({ label, dark }: { label: string; dark: boolean }) {
+  const { layout, actions } = useShell();
+  const commandWindow = layout.command_window;
   const [api, setApi] = useState<DockviewApi | null>(null);
-  const dark = useOsDark();
-  const popped = poppedWorkspace();
+  const workspaces = layout.windows[label] ?? [];
+  const workspaceKey = workspaces.join(",");
 
   useEffect(() => {
     if (!api) return;
+    const desired = new Set(workspaces);
+    for (const panel of [...api.panels]) {
+      if (!desired.has(panel.id as WorkspaceKey)) api.removePanel(panel);
+    }
+    workspaces.forEach((workspace, index) => {
+      if (api.getPanel(workspace)) return;
+      const base = {
+        id: workspace,
+        component: "workspace",
+        title: metaFor(workspace).title,
+        params: { workspace },
+      };
+      if (index === 0) api.addPanel(base);
+      else api.addPanel({ ...base, position: { referencePanel: workspaces[0] } });
+    });
+  }, [api, workspaceKey]);
 
+  useEffect(() => {
+    if (!api) return;
     let dragged: WorkspaceKey | null = null;
-    let dragKind: "html5" | "pointer" | null = null;
-    let droppedInside = false;
-    let leaveTimer: number | undefined;
-
-    const workspaceOf = (panel: { params?: unknown } | undefined) =>
-      (panel?.params as { workspace?: WorkspaceKey } | undefined)?.workspace ??
-      null;
-    const clearLeaveTimer = () => {
-      if (leaveTimer === undefined) return;
-      window.clearTimeout(leaveTimer);
-      leaveTimer = undefined;
-    };
-    const popOut = (workspace: WorkspaceKey) => {
-      invoke("open_workspace_window", {
-        workspace,
-        title: WORKSPACES[workspace].title,
-      }).catch((error) => console.error("popout failed", error));
-    };
-    const startDrag = (
-      workspace: WorkspaceKey | null,
-      nativeEvent: DragEvent | PointerEvent,
-    ) => {
-      dragged = workspace;
-      dragKind = nativeEvent instanceof PointerEvent ? "pointer" : "html5";
-      droppedInside = false;
-      clearLeaveTimer();
-    };
-    const panelStart = api.onWillDragPanel((event) => {
-      startDrag(workspaceOf(event.panel), event.nativeEvent);
-    });
-    const groupStart = api.onWillDragGroup((event) => {
-      startDrag(workspaceOf(event.group.activePanel), event.nativeEvent);
-    });
-    const dropped = api.onDidDrop(() => {
-      droppedInside = true;
-    });
-    const floatingTitleBarDown = (event: PointerEvent) => {
+    const workspaceFrom = (event: Event) => {
       const target = event.target as HTMLElement | null;
-      if (!target?.closest(".dv-floating-titlebar")) return;
-      const workspace = workspaceOf(api.activeGroup?.activePanel);
-      if (workspace) startDrag(workspace, event);
+      if (!target?.closest(".dv-tab")) return null;
+      const panel = api.activeGroup?.activePanel;
+      return (panel?.params as { workspace?: WorkspaceKey } | undefined)?.workspace ?? null;
     };
-
-    const endDrag = (
-      event: DragEvent | PointerEvent,
-      kind: "html5" | "pointer",
-    ) => {
-      if (!dragged || dragKind !== kind) return;
+    const start = (event: Event) => {
+      dragged = workspaceFrom(event);
+    };
+    const end = (event: DragEvent | PointerEvent) => {
+      if (!dragged) return;
       const workspace = dragged;
       dragged = null;
-      dragKind = null;
-      clearLeaveTimer();
-      if (kind === "html5" && droppedInside) return;
-
       const outside =
         event.clientX <= 0 ||
         event.clientY <= 0 ||
         event.clientX >= window.innerWidth ||
         event.clientY >= window.innerHeight;
       if (!outside) return;
-
-      popOut(workspace);
+      const scale = window.devicePixelRatio || 1;
+      const x = event.screenX * scale;
+      const y = event.screenY * scale;
+      void (async () => {
+        try {
+          for (const target of await getAllWindows()) {
+            if (target.label === label || target.label === commandWindow) continue;
+            const [position, size] = await Promise.all([
+              target.outerPosition(),
+              target.outerSize(),
+            ]);
+            if (
+              x >= position.x &&
+              x <= position.x + size.width &&
+              y >= position.y &&
+              y <= position.y + size.height
+            ) {
+              actions.move(workspace, target.label);
+              return;
+            }
+          }
+          actions.move(workspace, "new");
+        } catch {
+          actions.move(workspace, "new");
+        }
+      })();
     };
-    const dragEnd = (event: DragEvent) => endDrag(event, "html5");
-    const pointerEnd = (event: PointerEvent) => endDrag(event, "pointer");
-    const pointerCancel = () => {
+    const cancel = () => {
       dragged = null;
-      dragKind = null;
-      clearLeaveTimer();
     };
-    const pointerLeave = () => {
-      if (!dragged || dragKind !== "pointer") return;
-      clearLeaveTimer();
-      leaveTimer = window.setTimeout(() => {
-        leaveTimer = undefined;
-        const workspace = dragged;
-        dragged = null;
-        dragKind = null;
-        if (workspace) popOut(workspace);
-      }, 150);
-    };
-    const pointerEnter = () => clearLeaveTimer();
-
-    document.addEventListener("dragend", dragEnd);
-    document.addEventListener("pointerdown", floatingTitleBarDown);
-    document.documentElement.addEventListener("pointerleave", pointerLeave);
-    document.documentElement.addEventListener("pointerenter", pointerEnter);
-    window.addEventListener("pointerup", pointerEnd);
-    window.addEventListener("pointercancel", pointerCancel);
+    document.addEventListener("pointerdown", start);
+    document.addEventListener("dragstart", start);
+    document.addEventListener("pointerup", end as EventListener);
+    document.addEventListener("dragend", end as EventListener);
+    window.addEventListener("pointercancel", cancel);
     return () => {
-      panelStart.dispose();
-      groupStart.dispose();
-      dropped.dispose();
-      clearLeaveTimer();
-      document.removeEventListener("dragend", dragEnd);
-      document.removeEventListener("pointerdown", floatingTitleBarDown);
-      document.documentElement.removeEventListener("pointerleave", pointerLeave);
-      document.documentElement.removeEventListener("pointerenter", pointerEnter);
-      window.removeEventListener("pointerup", pointerEnd);
-      window.removeEventListener("pointercancel", pointerCancel);
+      document.removeEventListener("pointerdown", start);
+      document.removeEventListener("dragstart", start);
+      document.removeEventListener("pointerup", end as EventListener);
+      document.removeEventListener("dragend", end as EventListener);
+      window.removeEventListener("pointercancel", cancel);
     };
-  }, [api]);
+  }, [api, actions, label, commandWindow]);
 
-  if (popped) {
-    return (
-      <main className="popped-shell">
-        <WorkspaceContent workspace={popped} />
-      </main>
-    );
-  }
-
-  const onReady = (event: DockviewReadyEvent) => {
-    const width = event.api.width || 1200;
-    const height = event.api.height || 800;
-    const workspaces = Object.keys(WORKSPACES) as WorkspaceKey[];
-    const gap = 16;
-    const windowWidth = Math.max(
-      240,
-      (width - gap * (workspaces.length + 1)) / workspaces.length,
-    );
-    const windowHeight = Math.max(220, height - gap * 2);
-
-    workspaces.forEach((workspace, index) => {
-      if (event.api.getPanel(workspace)) return;
-      event.api.addPanel({
-        id: workspace,
-        component: "workspace",
-        title: WORKSPACES[workspace].title,
-        params: { workspace },
-        floating: {
-          x: gap + index * (windowWidth + gap),
-          y: gap,
-          width: windowWidth,
-          height: windowHeight,
-        },
-      });
-    });
-    setApi(event.api);
-  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      if (/^[1-7]$/.test(event.key)) {
+        event.preventDefault();
+        const workspace = WORKSPACES[Number(event.key) - 1].key;
+        const open = Object.entries(layout.windows).find(([, keys]) =>
+          keys.includes(workspace),
+        )?.[0];
+        if (open) actions.focus(workspace);
+        else actions.move(workspace, label);
+        return;
+      }
+      if (event.key.toLowerCase() === "w") {
+        event.preventDefault();
+        const workspace = (api?.activePanel?.params as { workspace?: WorkspaceKey } | undefined)
+          ?.workspace;
+        if (workspace) actions.close(workspace);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [api, actions, label, layout]);
 
   return (
-    <div className="app-shell">
-      <header className="status-bar">
-        <strong>TDPRT</strong>
-        <span className="muted">Milestone 0a shell spike</span>
-        <BackendStatus />
-      </header>
-      <div className="dockview-host">
-        <DockviewReact
-          theme={dark ? themeDark : themeLight}
-          components={{ workspace: WorkspacePanel }}
-          floatingGroupDragHandle="titlebar"
-          floatingGroupBounds="boundedWithinViewport"
-          onReady={onReady}
-        />
-      </div>
+    <div className="work-area">
+      <DockviewReact
+        theme={dark ? themeDark : themeLight}
+        components={components}
+        onReady={(event) => setApi(event.api)}
+      />
     </div>
   );
 }
 
+function CommandPanel({ own = false }: { own?: boolean }) {
+  const { actions } = useShell();
+  return (
+    <section className={`command-panel${own ? " own" : ""}`}>
+      <div className="command-header">
+        <h2>Command</h2>
+        <button
+          type="button"
+          aria-label={own ? "Bring back command" : "Eject command"}
+          onClick={() => (own ? actions.restoreCommand() : actions.ejectCommand())}
+        >
+          {own ? "Bring back" : "Eject"}
+        </button>
+      </div>
+      <label className="command-label" htmlFor="command-input">
+        Type a command...
+      </label>
+      <textarea
+        id="command-input"
+        rows={own ? 8 : 4}
+        placeholder="Type a command..."
+      />
+      <div className="command-confirm">
+        The confirmation appears here once a command is understood.
+      </div>
+    </section>
+  );
+}
+
+function CommandColumn({ ejected }: { ejected: boolean }) {
+  const { layout, actions } = useShell();
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const widthRef = useRef<number | null>(null);
+  const width = dragWidth ?? layout.command_width;
+
+  useEffect(() => {
+    setDragWidth(null);
+  }, [layout.command_width]);
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const move = (moveEvent: PointerEvent) => {
+      const next = Math.max(
+        240,
+        Math.min(640, Math.round(window.innerWidth - moveEvent.clientX - 8)),
+      );
+      widthRef.current = next;
+      setDragWidth(next);
+    };
+    const stop = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", stop);
+      if (widthRef.current !== null) actions.setCommandWidth(widthRef.current);
+      widthRef.current = null;
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", stop);
+  };
+
+  return (
+    <>
+      <div
+        className="command-splitter"
+        role="separator"
+        aria-orientation="vertical"
+        onPointerDown={startResize}
+      />
+      <aside className="command-column" style={{ width }}>
+        {ejected ? (
+          <div className="command-placeholder">
+            <p>Command is in its own window.</p>
+            <button
+              type="button"
+              aria-label="Bring back command"
+              onClick={() => actions.restoreCommand()}
+            >
+              Bring back
+            </button>
+          </div>
+        ) : (
+          <CommandPanel />
+        )}
+      </aside>
+    </>
+  );
+}
+
+function AccountBar({ compact = false }: { compact?: boolean }) {
+  return (
+    <header className={`account-bar${compact ? " compact" : ""}`}>
+      <strong className="brand">TDPRT</strong>
+      <span>Cash $--</span>
+      <span>Equity $--</span>
+      <span className="mode-badge">PAPER</span>
+      <span className="bot-state">Running</span>
+      <button type="button" disabled title="Available with the backend milestone">
+        Pause
+      </button>
+      <button type="button" className="kill" disabled title="Available with the backend milestone">
+        KILL SWITCH
+      </button>
+    </header>
+  );
+}
+
+function LeftMenu({ layout, actions }: { layout: Layout; actions: Actions }) {
+  const collapsed = layout.menu_collapsed;
+  const location = (key: WorkspaceKey) =>
+    Object.entries(layout.windows).find(([, keys]) => keys.includes(key))?.[0];
+  const entry = (item: (typeof WORKSPACES)[number]) => {
+    const where = location(item.key);
+    return (
+      <button
+        key={item.key}
+        type="button"
+        className="menu-entry"
+        aria-pressed={Boolean(where)}
+        title={where ? `${item.title}: open in ${windowName(layout, where)}` : `${item.title}: closed`}
+        onClick={() => (where ? actions.focus(item.key) : actions.move(item.key, MAIN))}
+      >
+        <span aria-hidden="true">{where ? "●" : "○"}</span>
+        {!collapsed && <span>{item.title}</span>}
+        {where && isExtra(where) && (
+          <span className="window-marker" aria-label="in another window">
+            ▣
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <nav className={`left-menu${collapsed ? " collapsed" : ""}`} aria-label="Sub windows">
+      <button
+        type="button"
+        className="collapse-menu"
+        aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+        onClick={() => actions.setMenuCollapsed(!collapsed)}
+      >
+        {collapsed ? "»" : "«"}
+      </button>
+      <div className="menu-group">
+        <span className="menu-group-title">Trading</span>
+        {TRADING.map(entry)}
+      </div>
+      <div className="menu-group">
+        <span className="menu-group-title">Research</span>
+        {RESEARCH.map(entry)}
+      </div>
+    </nav>
+  );
+}
+
+function StatusBar({ status, actions }: { status: string; actions: Actions }) {
+  return (
+    <footer className="status-line">
+      <span>Data age: --</span>
+      <span>Requests: --</span>
+      <span>Connection: {status}</span>
+      <button type="button" onClick={() => actions.reset()}>
+        Reset layout
+      </button>
+    </footer>
+  );
+}
+
+function App() {
+  const layout = useLayout();
+  const dark = useOsDark();
+  const status = useBackendStatus();
+  const label = useMemo(windowLabel, []);
+  const actions = useMemo<Actions>(
+    () => ({
+      move: (workspace, target) => {
+        invoke("move_workspace", { workspace, target }).catch(console.error);
+      },
+      close: (workspace) => {
+        invoke("close_workspace", { workspace }).catch(console.error);
+      },
+      focus: (workspace) => {
+        invoke("focus_workspace", { workspace }).catch(console.error);
+      },
+      reset: () => {
+        invoke("reset_layout").catch(console.error);
+      },
+      ejectCommand: () => {
+        invoke("eject_command").catch(console.error);
+      },
+      restoreCommand: () => {
+        invoke("restore_command").catch(console.error);
+      },
+      focusCommand: () => {
+        invoke("focus_command").catch(console.error);
+        document.getElementById("command-input")?.focus();
+      },
+      setCommandWidth: (width) => {
+        invoke("set_command_width", { width }).catch(console.error);
+      },
+      setMenuCollapsed: (collapsed) => {
+        invoke("set_menu_collapsed", { collapsed }).catch(console.error);
+      },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      if (event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        actions.focusCommand();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [actions]);
+
+  if (Object.keys(layout.windows).length === 0) {
+    return <div className="app-shell loading">Loading…</div>;
+  }
+
+  return (
+    <ShellContext.Provider value={{ layout, actions, label }}>
+      <div className={`app-shell${dark ? " dark" : ""}`}>
+        {label === MAIN ? (
+          <>
+            <AccountBar />
+            <div className="main-body">
+              <LeftMenu layout={layout} actions={actions} />
+              <WorkArea label={MAIN} dark={dark} />
+              <CommandColumn ejected={Boolean(layout.command_window)} />
+            </div>
+          </>
+        ) : label === layout.command_window ? (
+          <>
+            <AccountBar compact />
+            <CommandPanel own />
+          </>
+        ) : (
+          <>
+            <AccountBar compact />
+            <WorkArea label={label} dark={dark} />
+          </>
+        )}
+        <StatusBar status={status} actions={actions} />
+      </div>
+    </ShellContext.Provider>
+  );
+}
+
 export default App;
-
-

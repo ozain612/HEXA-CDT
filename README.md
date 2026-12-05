@@ -8,7 +8,7 @@ The app also includes two research tabs: Recommendations (assets in the news) an
 
 ## Status
 
-Milestone 0a (the Windows desktop-shell spike) is implemented. The Tauri shell hosts `Command`, `Rules` and `Activity` as floating workspace windows inside the main window; dragging a workspace titlebar outside opens it as a real native window. The bundled Python backend starts with the app and is protected by a loopback-only token. No trading functionality is implemented yet.
+Milestone 0a (the Windows desktop-shell spike) is implemented. The Tauri shell uses an SSMS-style layout: a persistent account bar, an always-visible left menu, a Dockview work area and a Command box pinned top right. `Rules` and `Activity` open by default; the left menu opens the seven sub windows. **Eject**, **Move to** or dragging a tab outside the window moves one sub window into a real extra window, and the Command box can be ejected on its own; closing that window returns its contents to the main window. Tabs, command width and menu state are saved, restored and can be reset. The bundled Python backend starts with the app and is protected by a loopback-only token. No trading functionality is implemented yet.
 
 ## Safety
 

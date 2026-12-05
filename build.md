@@ -167,22 +167,23 @@ Spec references use `planning.md` section numbers.
 
 #### 0a. Shell spike (Windows)
 **Read:** 10.5, 11. **Level:** `ultra` (a spike is throwaway).
-- [x] Native window with floating MDI workspace windows (Dockview), Tauri first.
-- [x] Dragging a floating workspace titlebar outside becomes a **real native window**.
-- [x] New window via the shell's window API showing that one workspace; the explicit popout button is the fallback.
+- [x] Native window with SSMS-style layout: account bar, left menu, Dockview sub windows, pinned Command box and status line, Tauri first.
+- [x] `Rules` and `Activity` open by default; the left menu opens or focuses the seven sub windows.
+- [x] Eject, Move to and drag-out move one sub window into a **real native window**; the Command box can be ejected on its own; closing that window restores it to the main window.
+- [x] Tabs, command width and menu state are saved, restored at startup, and can be reset; only one copy of each sub window can exist.
 - [x] Python backend bundled as a program (PyInstaller sidecar), started and stopped with the app.
 - [x] Local token protection working (127.0.0.1, random port, secret token, Origin/Host check).
 - [x] Electron was not needed; Pywebview remains an unchecked option.
 - [x] Tray behavior sketched (close window hides, bot keeps running).
-- **Done when:** a floating workspace can be dragged out into a real window, the bundled backend starts and stops with the app, and the shell choice is written down in plan section 17.
+- **Done when:** a sub window can be ejected into a real window and returns when that window closes, the bundled backend starts and stops with the app, and the shell choice is written down in plan section 17.
 
 #### 0b. Data spike
 **Read:** 10.1, 10.6, 11.3, 9 (license). **Level:** `ultra`.
-- [ ] Alpaca paper connection works (`alpaca-py`).
-- [ ] Lightweight Charts showing live updates from the paper stream (forming candle built from trades).
-- [ ] Both latency numbers measured and recorded: trade time to receipt, receipt to drawn.
-- [ ] Lightweight Charts license and attribution requirements checked and noted in `THIRD_PARTY_NOTICES`.
-- **Done when:** a live chart updates from the paper stream, the two latency numbers are recorded, and the latency targets in plan section 17 are set from them.
+- [x] Alpaca paper connection works (`alpaca-py`): paper account is active and the stream authenticates on Alpaca's test feed.
+- [ ] Lightweight Charts showing live updates from the paper stream (forming candle built from trades). The chart works against Alpaca's test feed; the paper market was closed during the spike.
+- [x] Both latency numbers measured and recorded on Alpaca's test feed: trade time to receipt 265-392 ms, receipt to drawn 2.1-2.6 ms. Re-measure on the paper stream in market hours.
+- [x] Lightweight Charts license and attribution requirements checked and noted in `THIRD_PARTY_NOTICES`.
+- **Done when:** a live chart updates from the paper stream, the two latency numbers are recorded, and the latency targets in plan section 17 are set from them. Pending the paper-stream measurement in market hours.
 
 #### 1. Backend skeleton
 **Read:** 8.1, 8.2, 10.3, 11.2, 11.4. **Level:** `lite` for safety limits, bot state and the limiter; `full` for the rest.
@@ -218,7 +219,7 @@ Spec references use `planning.md` section numbers.
 - [ ] Parser rules: ask when a required field is missing (never guess an amount), ignore opinion sentences, ask on ambiguous "balance" / "account value", show ambiguous wording as an interpretation.
 - [ ] Two rule files: Rules (Raw) JSON for the bot, Rules text for the user. Unique IDs in both; delete by ID.
 - [ ] Rules (Raw) written all-or-nothing (temp file, then swap; short retry on Windows).
-- [ ] Tabs: Command (with confirmation step), Rules, Rules (Raw), Settings (connections list, model menu, test buttons).
+- [ ] Sub windows: Rules, Rules (Raw), Settings (connections list, model menu, test buttons); pinned Command box with the confirmation step.
 - [ ] Safety and trading mode card with the live opt-in.
 - [ ] Golden test file: every example in the plan plus the bad cases (missing amount, opinion, ambiguous balance, asset not in box). AI mocked in CI. Mock OpenAI-style server for the model list and mode fallbacks.
 - [ ] "each time" parses as continuous, "one position at a time" parses as `max_open_positions: 1`.
@@ -342,7 +343,7 @@ Milestones 9 to 15 need replay mode and the parser. The suggestion sentences (12
 
 #### 14. Several stocks and the review panel
 - [ ] List or whole asset box in one run, with a stock-count limit.
-- [ ] Review panel on the Command tab: profile, noise, data, overlap, fixed-level, spend, minimum order checks. Never blocks saving.
+- [ ] Review panel in the Command box: profile, noise, data, overlap, fixed-level, spend, minimum order checks. Never blocks saving.
 - **Done when:** the stock-count limit and the one-job-at-a-time rule hold, and the panel never blocks saving.
 
 #### 15. Later additions

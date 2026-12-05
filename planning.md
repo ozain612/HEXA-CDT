@@ -319,7 +319,7 @@ A **Settings** tab lets the user choose how sentences are parsed. Nothing is har
 - **Key handling:** the UI sends the key to the backend once. The backend stores it in a local, git-ignored settings file (an environment variable can override it), shows it masked and never sends it back. All calls to the provider are made by the backend, never by the UI.
 - **Privacy notice:** when a provider is added, the UI states that rule sentences are sent to it. A provider on `localhost` is labeled "stays on this machine".
 - **Switching providers:** changing provider or model only affects future parses. Saved rules are plain JSON and the bot never calls the AI. Each rule stores which provider and model parsed it (`parsed_by`), so a misread rule can be traced.
-- **No provider set:** the Command tab says to set one up in Settings, and nothing is saved.
+- **No provider set:** the Command box says to set one up in Settings, and nothing is saved.
 - **Hosting note:** the backend listens on localhost by default. If it is ever hosted for other people, calls to user-supplied URLs need restrictions, since the server would be making requests to addresses chosen by users.
 
 **Developer mode** (a toggle in Settings, off by default) adds options for advanced users:
@@ -417,23 +417,25 @@ Everything the app connects to is set up in the **Settings** tab, with no file e
 - **Opening a chart:** it loads history by REST (cached), then attaches to the live stream and joins the two by timestamp, so there is no gap between them.
 - **Hidden windows:** a hidden or minimized window stops drawing. When it comes back it gets the current state, including the forming candle, from the backend.
 - **Measuring latency:** the backend timestamps each trade when it arrives. A panel in Developer mode shows the delay from trade time to receipt (provider and plan) and from receipt to drawn on screen (the app), so a slow chart can be traced to its cause. The milestone 0 spike records both, and targets are set after measuring (section 17).
+- **Stream behavior measured 2026-12-05 (paper account, US market closed):** requesting SIP returned `{"T":"error","code":409,"msg":"insufficient subscription"}`. A second simultaneous stock stream on the same keys was refused: the first authenticated, the second returned `{"T":"error","code":406,"msg":"connection limit exceeded"}`. Subscribing to 30 symbols succeeded; 31 returned `{"T":"error","code":405,"msg":"symbol limit exceeded"}`. Two app instances both ran, but the shell uses one fixed app data folder, so an attempted `APPDATA` override did not create two data folders; one instance received test-feed trades and the other stayed at 0 trades with the connection limit. Separate-data-folder behavior is not verified.
 - **Not included:** an order book or quote ladder, and any speed beyond what the plan delivers.
 
 ## 11. User interface
 
-**Layout:** a left side menu that is always visible. Each menu entry opens a sub tab inside the main window. Any sub tab can be dragged out into its own separate window (for example Rules on one monitor and Command on another).
+**Layout:** a left side menu that is always visible in the main window. Each menu entry opens a sub window as a tab inside the main window. Any sub window can be ejected by button or drag into its own separate window (for example Rules on one monitor and Activity on another); it leaves the main window and returns when that window closes.
 
-**Sub tabs:**
+**Command box:** pinned at the top right of the main window, under the account bar. It is not a menu entry or a tab, so it is never closed, hidden or scrolled away. It has Eject only, which gives it its own window; while it is out, the pinned slot shows a Bring back button. Its fixed-width column can be resized and the width is remembered. The parsed rule and confirmation step appear in that column.
+
+**Sub windows:**
 - **Assets:** the asset box. Select which assets the bot may trade (section 4). Each asset row has a chart preview (section 11.3).
 - **Rules:** the human-readable file. One plain line per instruction, no tab spacing, a "-" button on each line to delete it, red for executed lines with a button next to them to re-arm (section 7.2), a state (Running, Waiting, Stopped) for continuous rules (section 5.5), and buy and sell lines looking different (section 7.1). Lines are editable, with their own Update button (section 11.1).
 - **Rules (Raw):** the machine-readable (JSON) file the bot actually reads, shown read-only so the user can see what the bot sees.
-- **Command:** the command box and the Update button, plus the confirmation step where the parsed rule is shown back to the user before saving.
 - **Activity:** a time-ordered log of what the bot did and why (section 11.4).
 - **Settings:** all API connections (Alpaca, AI provider, news sources, each with an Add custom option) with a test button each, the model menu, Plan and request cap, the Safety and trading mode card (section 8.1), the API editor and Developer mode (sections 10.2 to 10.4).
 - **Recommendations:** the hot assets for today, found from the news (section 16.1).
 - **Asset analysis:** manual, with no AI. Type a stock or a list, choose 1 day, 1 week or 1 month, and see how the Safest, Medium and Risky profiles would have done, with a suggestion sentence for each (section 16.2).
 
-**Design principle:** state lives in the backend, not in the windows. Every tab, including one dragged into its own window, is only a view of that shared state. A line turning red then shows up in every open window at the same time, with no syncing problems.
+**Design principle:** state lives in the backend, not in the windows. Every sub window, including one ejected into its own window, is only a view of that shared state. A sub window exists in one window only, so a line turning red shows there with no syncing between copies.
 
 **Frontend choice (decided):** React + TypeScript inside a native desktop window, Windows first (section 10.5). A docking library (dockview is the candidate) lets tabs be dragged out into their own real windows. Because state lives in the backend, a popped-out window is just another view that talks to the same API, so no window-to-window syncing is needed. Docking and real pop-out windows are the first thing to prove (section 15, milestone 0), before anything is built on top.
 
@@ -442,10 +444,10 @@ Everything the app connects to is set up in the **Settings** tab, with no file e
 Users can edit lines directly in the Rules tab and click an **Update** button there, which updates Rules (Raw) using the AI.
 
 - Only lines that were **changed** are sent to the AI. Unchanged lines keep their existing rule, so a line the user never touched cannot be silently re-interpreted.
-- An edited line goes through the **same confirmation step** as the Command tab: the parsed rule is shown back and the user approves it before it is saved. Both Update buttons (Rules and Command) share one parse, confirm and save pipeline.
+- An edited line goes through the **same confirmation step** as the Command box: the parsed rule is shown back and the user approves it before it is saved. Both Update buttons (Rules and Command) share one parse, confirm and save pipeline.
 - Until the edit is confirmed, the **old rule keeps running**. If parsing fails or the user cancels, nothing changes. An edited line that is not yet saved is marked as unsaved.
 - Rules (Raw) is written all-or-nothing (write a temporary file, then swap it in), so the bot never reads a half-written file. On Windows a swap can fail while the bot has the file open, so the bot reads the whole file and closes it at once, and the writer retries briefly (section 10.5). The bot picks up changes on its next scan.
-- New lines typed in the Rules tab are treated like a command typed in the Command tab.
+- New lines typed in the Rules tab are treated like a command typed in the Command box.
 
 ### 11.2 Account bar
 
@@ -602,7 +604,7 @@ Milestones 9 to 15 need replay mode and the parser (milestones 2 and 3). The sug
 **13. Other ranges.** 1 day and 1 month, using the same job machinery as milestone 12, plus the consistency check.
 - Done when: both ranges run through the same job path, the consistency check flags a profile whose two halves disagree, and results below the minimum trade count are labeled.
 
-**14. Several stocks and the review panel.** A list or the whole asset box in one run, and the rule review panel on the Command tab.
+**14. Several stocks and the review panel.** A list or the whole asset box in one run, and the rule review panel on the Command box.
 - Done when: the stock-count limit and the one-job-at-a-time rule hold, and the panel never blocks saving.
 
 **15. Later additions** (section 16.2.7): behavior profile, news timeline on the chart, own settings, exit calibrator, journal, analyst ratings. Each is its own small milestone, chosen after using the tab.
@@ -630,7 +632,7 @@ Automatic. It shows which assets are **hot today** according to the news.
 
 ### 16.2 Asset analysis tab (manual)
 
-Manual, and it **uses no AI at all**. Every number, label and sentence is computed in code or built from a fixed template. The user picks a stock (or a list), picks a range and clicks Analyze. Nothing runs until they do. The tab answers one question: **over the chosen period, how would a safe, a medium and a risky way of trading this stock have done?** **The tab only suggests.** It never sends anything to the Command tab and never creates, edits or deletes a rule.
+Manual, and it **uses no AI at all**. Every number, label and sentence is computed in code or built from a fixed template. The user picks a stock (or a list), picks a range and clicks Analyze. Nothing runs until they do. The tab answers one question: **over the chosen period, how would a safe, a medium and a risky way of trading this stock have done?** **The tab only suggests.** It never sends anything to the Command box and never creates, edits or deletes a rule.
 
 **Layout:** the chart in the middle (the same chart as section 11.3, with its range and interval controls), showing the buy and sell markers of the selected profile, and a side panel with the sections below. The tab can be popped out like any other (section 11). Long jobs show progress and have a cancel button.
 
@@ -703,7 +705,7 @@ Under each profile there is a ready-to-use sentence, built from a **fixed templa
 - The template always includes an amount (the tab's trade size), because the parser never guesses a missing amount (section 2).
 - "Each time" asks for a rule that keeps running, so the parser reads it as a continuous rule, and "one position at a time" sets its position limit (section 5.5). That makes the live rule behave like the analysis, which also holds one trade at a time (16.2.3, point 4). Without the phrase the live rule could build several overlapping positions, so every template includes it. Both readings are confirmed in milestone 3 (section 17).
 - The sell part uses the hold-time exit from section 5.6.
-- The tab never sends the sentence anywhere. If the user wants it, they paste it into the Command tab themselves and it goes through the normal parse, confirm and save pipeline (section 11.1).
+- The tab never sends the sentence anywhere. If the user wants it, they paste it into the Command box themselves and it goes through the normal parse, confirm and save pipeline (section 11.1).
 - Every template is part of the parser's golden test set (section 14), so a suggested sentence is known to parse the same way every time. The tab does not call an AI to check it.
 - A stock that is not in the asset box can be analyzed, but its sentence says it must be added to the asset box first (section 4).
 
@@ -730,7 +732,7 @@ The user can analyze a list of stocks, or the whole asset box. The result is one
 - **Jobs:** an analysis runs as a background job with progress and cancel. Results are cached by stock, range, settings and data. Only one job runs at a time.
 - **Honest results:** every result shows the trade count and the days covered. Below a minimum trade count (default 10) it is labeled "too few trades to trust". The profiles are fixed presets, so nothing is tuned on the shown data, and the consistency check (16.2.4) shows whether the result held across the period.
 
-### 16.4 Rule review on the Command tab
+### 16.4 Rule review on the Command box
 
 On the confirmation screen, an optional panel checks the new rule against the stock's behavior and never blocks saving. Each check is one plain sentence built from a template, with a number computed from the bars. The review never edits the rule being confirmed:
 - **Profile check:** when the rule has the analysis shape (buy above an average, sell after a set time, one position at a time), the engine runs the rule's own window, threshold and hold time over the last week and shows its profit count next to the three profiles. Other rules skip this check. A rule that matches except for a missing position limit is not scored, and the panel says why.
@@ -748,8 +750,8 @@ Ambiguous sentences are handled by the parser's own confirmation (section 2). Th
 - **One app:** the tabs sit in the left menu like the others. In the code they are a separate module (their own backend routes and frontend folder), so the rest of the app does not depend on them, but they are not a separate project, install or repository.
 - **Light on resources:** a tab's frontend code loads only the first time it is opened. The backend routes do nothing until asked, and nothing polls in the background. The bar cache on disk has a size limit. An analysis runs as one job at a time, with a limit on the number of stocks, and it can be canceled. The bot runs as its own process (section 10) and never imports research code, so it is not affected.
 - They read from the rest of the app: the shared market data feed, the asset box, and the existing rules (for the review panel). **Asset analysis never calls the AI provider.** Only the Recommendations tab can, for its short summaries (16.1).
-- **It cannot save rules, delete rules or place orders.** The Asset analysis tab only suggests: it never sends anything to the Command tab and never creates, edits or updates a rule. If the user wants a suggested sentence, they copy it and paste it themselves (16.2.5). The Recommendations tab's only action is **Add to asset box**, a normal asset box edit that the user clicks. The trading loop stays free of AI (section 12).
-- The Rules tab (on each line) and the Command tab's confirmation screen get an **Analyze** action that opens the Asset analysis tab with that rule's stock. It only reads the rule.
+- **It cannot save rules, delete rules or place orders.** The Asset analysis tab only suggests: it never sends anything to the Command box and never creates, edits or updates a rule. If the user wants a suggested sentence, they copy it and paste it themselves (16.2.5). The Recommendations tab's only action is **Add to asset box**, a normal asset box edit that the user clicks. The trading loop stays free of AI (section 12).
+- The Rules tab (on each line) and the Command box's confirmation screen get an **Analyze** action that opens the Asset analysis tab with that rule's stock. It only reads the rule.
 
 ### 16.6 Safety and honesty
 
@@ -786,7 +788,8 @@ Tests: the facts and engine functions are unit tested like the rule engine (sect
 - **Review of generated code:** how much of the non-safety code is reviewed line by line, and whether to add an independent review step (for example a second Claude Code session reviewing each milestone before merge).
 - **Provider presets:** which providers beyond OpenRouter and Groq to offer as presets, and whether to ship native adapters for providers with a different API format. Developer-mode adapters (section 10.2) cover those until then.
 - **Desktop shell:** Tauri, decided by the 0a spike (section 10.5): real pop-out windows, the bundled Python backend, and the tray. Electron was not needed; pywebview remains an unchecked Python-only option.
-- **Latency targets and draw rate:** set after the milestone 0b measurements (section 10.6): the acceptable delay from receipt to screen, and how many times a second a chart redraws.
+- **Sub windows inside a window:** tabs and splits in the Dockview work area, not floating panels. Eject and Move to still create real native windows; the open decision in `ui.md` section 11 is resolved this way.
+- **Latency targets and draw rate:** milestone 0b measured on Alpaca's test feed while the US market was closed: trade time to receipt `265-392 ms`, receipt to drawn `2.1-2.6 ms`. Target: receipt to drawn `<= 16 ms` (one frame at 60 fps). Trade time to receipt is shown but not targeted, because the provider owns it. Re-measure on the paper market stream during market hours before 0b is closed.
 - **Safety defaults:** the starting values for the maximum order size (placeholder $500) and the maximum daily loss (placeholder 2% of equity), and the close cutoff (10 minutes). Tune after paper trading (section 8.1).
 - **Kill switch and late buys, chosen for the user to confirm:** the kill switch cancels unfilled buys, keeps protective sells and never sells a position (section 8.2). A rule with a hold-time exit does not buy after the close cutoff, instead of buying and selling at once (section 5.6).
 - **Keep Windows awake:** whether to offer a setting that prevents sleep while rules are active (section 10.5).

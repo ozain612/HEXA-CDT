@@ -1,7 +1,12 @@
 import argparse
 import hmac
 import json
+import os
+import queue
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 ALLOWED_ORIGINS = {
     "http://localhost:1420",
@@ -10,6 +15,127 @@ ALLOWED_ORIGINS = {
     "https://tauri.localhost",
     "tauri://localhost",
 }
+
+
+def load_env(explicit=None):
+    paths = []
+    if explicit:
+        paths.append(Path(explicit))
+    paths.extend([Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"])
+    for path in paths:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            name, value = line.split("=", 1)
+            os.environ.setdefault(name.strip(), value.strip())
+
+
+def alpaca_config():
+    key = os.environ.get("ALPACA_API_KEY", "")
+    secret = os.environ.get("ALPACA_API_SECRET", "")
+    return {
+        "has_key": bool(key),
+        "has_secret": bool(secret),
+        "paper": os.environ.get("ALPACA_PAPER", "true").lower() != "false",
+        "symbol": os.environ.get("ALPACA_SYMBOL", "SPY"),
+    }
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+class Feed:
+    def __init__(self):
+        self.listeners = []
+        self.lock = threading.Lock()
+        self.status = {"source": "starting", "detail": "starting"}
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def publish(self, event):
+        with self.lock:
+            listeners = list(self.listeners)
+        for listener in listeners:
+            listener.put(event)
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=200)
+        with self.lock:
+            self.listeners.append(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.listeners:
+                self.listeners.remove(q)
+
+    def set_status(self, source, detail):
+        self.status = {"source": source, "detail": detail}
+        self.publish({"type": "status", **self.status, "sent_ms": now_ms()})
+
+    def run(self):
+        config = alpaca_config()
+        if config["has_key"] and config["has_secret"]:
+            try:
+                self.run_alpaca(config["symbol"])
+                return
+            except Exception as exc:
+                self.set_status("simulated", f"alpaca unavailable: {type(exc).__name__}")
+        else:
+            reason = "missing ALPACA_API_SECRET" if config["has_key"] else "missing Alpaca credentials"
+            self.set_status("simulated", reason)
+        self.run_simulated(config["symbol"])
+
+    def run_simulated(self, symbol):
+        price = 100.0
+        seq = 0
+        while True:
+            seq += 1
+            price = round(max(1.0, price + ((seq % 5) - 2) * 0.07), 2)
+            sent = now_ms()
+            self.publish(
+                {
+                    "type": "trade",
+                    "symbol": symbol or "SIM",
+                    "price": price,
+                    "size": 1,
+                    "trade_time_ms": sent,
+                    "sent_ms": sent,
+                    "seq": seq,
+                    "source": "simulated",
+                }
+            )
+            time.sleep(1)
+
+    def run_alpaca(self, symbol):
+        from alpaca.data.live import StockDataStream
+
+        key = os.environ["ALPACA_API_KEY"]
+        secret = os.environ["ALPACA_API_SECRET"]
+        stream = StockDataStream(key, secret, url_override=os.environ.get("ALPACA_STREAM_URL") or None)
+
+        async def on_trade(trade):
+            trade_time = trade.timestamp
+            trade_time_ms = int(trade_time.timestamp() * 1000)
+            self.publish(
+                {
+                    "type": "trade",
+                    "symbol": getattr(trade, "symbol", symbol),
+                    "price": float(trade.price),
+                    "size": float(getattr(trade, "size", 0)),
+                    "trade_time_ms": trade_time_ms,
+                    "sent_ms": now_ms(),
+                    "source": "alpaca",
+                }
+            )
+
+        self.set_status("alpaca", f"connecting {symbol}")
+        stream.subscribe_trades(on_trade, symbol)
+        self.set_status("alpaca", f"subscribed {symbol}")
+        stream.run()
 
 
 class SpikeHandler(BaseHTTPRequestHandler):
@@ -68,12 +194,49 @@ class SpikeHandler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin")
         self.end_headers()
 
+    def _send_sse(self):
+        origin, _ = self._allowed_origin()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        if origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.end_headers()
+        feed = getattr(self.server, "feed")
+        q = feed.subscribe()
+        try:
+            initial = {"type": "status", **feed.status, "sent_ms": now_ms()}
+            self.wfile.write(f"data: {json.dumps(initial)}\n\n".encode("utf-8"))
+            self.wfile.flush()
+            while True:
+                try:
+                    event = q.get(timeout=15)
+                except queue.Empty:
+                    event = {"type": "ping", "sent_ms": now_ms()}
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+        finally:
+            feed.unsubscribe(q)
+
     def do_GET(self):
         if not self._check_request():
             return
         origin, _ = self._allowed_origin()
         if self.path == "/health":
             self._send_json(200, {"ok": True, "service": "tdprt-backend-spike"}, origin)
+            return
+        if self.path == "/spike/config":
+            config = alpaca_config()
+            config["key_preview"] = "set" if config["has_key"] else "missing"
+            config["secret_preview"] = "set" if config["has_secret"] else "missing"
+            self._send_json(200, config, origin)
+            return
+        if self.path == "/spike/stream":
+            self._send_sse()
             return
         self._send_json(404, {"error": "not found"}, origin)
 
@@ -82,11 +245,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--token", required=True)
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--env-file")
     args = parser.parse_args()
+    load_env(args.env_file)
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), SpikeHandler)
     server.daemon_threads = True
     server.token = args.token
+    server.feed = Feed()
     print(f"PORT={server.server_address[1]}", flush=True)
     try:
         server.serve_forever()
