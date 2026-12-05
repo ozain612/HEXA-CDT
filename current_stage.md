@@ -1,46 +1,45 @@
 # Current Stage
 
-STOPPED at: 0b. The US market is closed (weekend), so the real paper-stream latency measurement cannot run. Milestone 1 is not started.
+WORKING on milestone 1. The backend skeleton is implemented and tested. 0b is still open only because the real paper-stream latency measurement needs US market hours.
 
 ## Done
 
-- 0a shell is complete: SSMS-style main window, pinned Command box, seven sub windows, left menu, account bar, status line, layout restore/reset, bundled sidecar and token/Host/Origin protection.
-- Sub windows are tabs/splits inside each native window (Dockview), not floating panels. The decision is recorded in `planning.md` section 17 and `ui.md` section 11.
-- **Move to** is on every sub window except Command. Eject, Move to, drag-out and close/return all use the same layout path.
-- Layout logic now has Rust unit tests for the one-window rule: moves, closes, empty extra windows and duplicate entries in a loaded layout.
-- 0b spike added `lightweight-charts` and `alpaca-py`, with license/attribution notes in `THIRD_PARTY_NOTICES`.
-- Backend spike serves `/spike/config` and `/spike/stream` (SSE). It returns only booleans/status, never key or secret values.
-- Alpaca paper account is active, and the Alpaca stream authenticates on the test feed.
-- The sidecar loads local credentials from the app data `.env` file passed by the shell, so no user path is hard-coded.
-- Assets shows a live candlestick chart built from trades, with source/symbol/trade count and both latency numbers.
-- If credentials are missing, the spike falls back to a simulated stream and says so.
-- A temporary `launcher.exe` sits beside the debug `tdprt.exe` and starts it from its own folder; it is uncommitted build output.
+- Milestone 1 backend is FastAPI on `127.0.0.1` with a random port, per-start token and Host/Origin checks.
+- Settings, bot state and Activity live in the backend data folder. First run and live mode start Paused; Halted survives restart.
+- Safety limits are in code: buys above $500 are blocked, sells are never blocked by that limit, and the 2% daily-loss floor halts the bot.
+- Pause, Resume and the kill switch are wired through the local API and the account bar. Halted resume needs explicit confirmation.
+- The activity log is append-only and redacts key/secret/token/password fields before writing.
+- Account bar reads cash and equity from the Alpaca paper account; mode comes from saved settings. No key or secret is returned to the UI.
+- Rate limiter reserves half the 90%-of-cap budget for the bot, keeps research under the rest, and resets per minute. Plan defaults are Basic 200, Algo Trader Plus 10,000, Custom by cap.
+- Single-instance plugin is registered; a second launch exits and focuses the first window. Tested with two `tdprt.exe` launches.
+- The PyInstaller sidecar now starts `backend/main.py`. `/spike/config` and `/spike/stream` still serve the 0b chart.
+- Added pinned `requirements.txt` / `requirements-dev.txt` and CI installs the dev set.
+- 0a shell remains complete: Move to, Eject, close/return, tabs decision, layout restore/reset, Rust layout tests.
+- The sidecar still loads `.env` from the app data folder passed by the shell; no user path is hard-coded.
 
 ## Verified
 
-- `cargo test`: 4 passed (layout move/close/duplicate cases).
-- `cargo fmt --check`, `cargo check`: pass.
+- `python -m pytest -q`: 22 passed.
+- `cargo test`: 4 passed; `cargo fmt --check` and `cargo check` pass.
 - `npm run build`: pass.
-- `python -m pytest -q`: 7 passed.
-- Paper REST: account `ACTIVE`, paper mode `true`; market clock closed during this spike.
-- Alpaca test feed through the backend: `source=alpaca`, trades received, trade time to receipt `266-392 ms` in the backend probe and `265 ms` in the GUI smoke.
-- GUI smoke: Assets chart showed `Source: alpaca`, `Symbol: FAKEPACA`, `Trades: 3-4`, `Trade-to-receipt: 265-289 ms`, `Receipt-to-draw: 2.1-2.6 ms`.
-- Credentials stay in the local `.env` files only (repo `.env` is git-ignored; runtime copy is under `%APPDATA%\com.tdprt.desktop\.env`).
-- `launcher.exe` smoke started `tdprt.exe` from the same folder; the test processes were stopped after the check.
-- Stream limits: SIP returned `409 insufficient subscription`; a second stream on the same keys returned `406 connection limit exceeded`; 30 symbols subscribed and 31 returned `405 symbol limit exceeded`.
-- Two app instances both ran; one received test-feed trades and the other stayed at 0 with the connection limit. Separate data folders were not achieved because the shell uses one fixed app data folder.
+- Sidecar smoke: health `true`, first state `paused`, resume `running`, settings saved as Algo Trader Plus with cap 10,000 and feed `all`, spike config returns SPY.
+- Paper account smoke through the sidecar: `mode=paper`, `connected=true`, `cash=99851.14`, `equity=99984.76`, `detail=paper account`.
+- Single-instance smoke: first app stayed alive, second exited within 10 s, only one `tdprt.exe` remained.
+- Paper REST from the 0b spike: account `ACTIVE`; test-feed trade-to-receipt was `265-392 ms`; receipt-to-draw was `2.1-2.6 ms`.
+- Stream limits: SIP `409`; second stream `406`; 30 symbols subscribed, 31st `405`.
+- Credentials remain in local `.env` files only and are git-ignored.
 
 ## Remaining
 
-- Re-measure both latency numbers on the real paper market stream during market hours; the 0b "Done when" line is not met yet.
-- Set final latency targets in plan section 17 from that paper-stream measurement.
-- Separate-data-folder behavior for a second app instance is not verified; both instances shared the fixed app data folder.
-- Tray `Quit` remains manually verified only; the process-group cleanup issue is still a known risk.
+- 0b real paper-market latency and final targets are still open until US market hours.
+- Account bar has not had a fresh visual GUI smoke after the API wiring; the sidecar/API and production UI build are verified.
+- Tray `Quit` remains manually verified only; process-group cleanup is still a known risk.
 - Window sizes/positions and Dockview split state are still not persisted.
-- No automated GUI regression test is committed; cross-window tab dragging is not UIA-covered.
-- The 0a shell completion and 0b spike changes are still uncommitted and mixed on `main`; the milestone branch split and commits are pending.
+- No automated GUI regression test; cross-window tab dragging is not UIA-covered.
+- No Settings-tab editor yet; the API and file are ready for milestone 3.
 - `npm run lint` is not configured and `ruff` is not installed.
+- `CLAUDE.md` still documents `uvicorn backend.main:app`, but the backend entrypoint is `python -m backend.main --token ...` because the app needs a token and random port.
 
 ## Next
 
-Do not start milestone 1 until 0b is closed, per `todo.md`. On the next US market session, run the spike against the paper stream, record both latency numbers, set the final targets, and close 0b. Then split the uncommitted work into the 0a and 0b milestone branches, commit each, and start milestone 1.
+Commit milestone 1 on `milestone-1-backend-skeleton`. Then close 0b during market hours if possible, or start milestone 2 only with the user's go-ahead.

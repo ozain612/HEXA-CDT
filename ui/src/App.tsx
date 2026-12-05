@@ -65,6 +65,31 @@ type StreamEvent = {
   sent_ms?: number;
 };
 
+type BackendSnapshot = {
+  bot: { state: "running" | "paused" | "halted"; halt_reason: string | null };
+  settings: { trading_mode: "paper" | "live" };
+  usage: { calls: number; cap: number };
+  account: { cash: number | null; equity: number | null; connected: boolean };
+};
+
+const money = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 2,
+});
+
+async function backendFetch(path: string, init?: RequestInit) {
+  const info = await invoke<{ port: number; token: string } | null>("backend_info");
+  if (!info) throw new Error("backend not ready");
+  return fetch(`http://127.0.0.1:${info.port}${path}`, {
+    ...init,
+    headers: {
+      "X-TDPRT-Token": info.token,
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    },
+  });
+}
+
 type ShellContextValue = { layout: Layout; actions: Actions; label: string };
 
 const MAIN = "main";
@@ -199,6 +224,30 @@ function useBackendStatus() {
   }, []);
 
   return status;
+}
+
+function useBackendState() {
+  const [snapshot, setSnapshot] = useState<BackendSnapshot | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    const tick = async () => {
+      if (!alive) return;
+      try {
+        const response = await backendFetch("/api/state");
+        if (alive) setSnapshot(response.ok ? ((await response.json()) as BackendSnapshot) : null);
+      } catch {
+        if (alive) setSnapshot(null);
+      }
+      if (alive) timer = window.setTimeout(tick, 1000);
+    };
+    tick();
+    return () => {
+      alive = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+  return snapshot;
 }
 
 function useLayout() {
@@ -655,18 +704,61 @@ function CommandColumn({ ejected }: { ejected: boolean }) {
   );
 }
 
-function AccountBar({ compact = false }: { compact?: boolean }) {
+function AccountBar({
+  compact = false,
+  snapshot,
+}: {
+  compact?: boolean;
+  snapshot: BackendSnapshot | null;
+}) {
+  const state = snapshot?.bot.state ?? "paused";
+  const mode = snapshot?.settings.trading_mode ?? "paper";
+  const control = (path: string, body?: object) => {
+    void backendFetch(path, {
+      method: "POST",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    }).catch(() => undefined);
+  };
+  const resume = () => {
+    if (state === "halted" && !window.confirm("Resume after a halt?")) return;
+    control("/api/control/resume", state === "halted" ? { confirm: true } : undefined);
+  };
+
   return (
     <header className={`account-bar${compact ? " compact" : ""}`}>
       <strong className="brand">TDPRT</strong>
-      <span>Cash $--</span>
-      <span>Equity $--</span>
-      <span className="mode-badge">PAPER</span>
-      <span className="bot-state">Running</span>
-      <button type="button" disabled title="Available with the backend milestone">
-        Pause
-      </button>
-      <button type="button" className="kill" disabled title="Available with the backend milestone">
+      <span>
+        Cash{" "}
+        {snapshot?.account.cash == null ? "$--" : money.format(snapshot.account.cash)}
+      </span>
+      <span>
+        Equity{" "}
+        {snapshot?.account.equity == null ? "$--" : money.format(snapshot.account.equity)}
+      </span>
+      <span className="mode-badge">{mode.toUpperCase()}</span>
+      <span className="bot-state" title={snapshot?.bot.halt_reason ?? undefined}>
+        {state[0].toUpperCase() + state.slice(1)}
+      </span>
+      {state === "running" ? (
+        <button
+          type="button"
+          disabled={!snapshot}
+          onClick={() => control("/api/control/pause")}
+        >
+          Pause
+        </button>
+      ) : (
+        <button type="button" disabled={!snapshot} onClick={resume}>
+          Resume
+        </button>
+      )}
+      <button
+        type="button"
+        className="kill"
+        disabled={!snapshot || state === "halted"}
+        onClick={() => control("/api/control/kill")}
+      >
         KILL SWITCH
       </button>
     </header>
@@ -721,11 +813,21 @@ function LeftMenu({ layout, actions }: { layout: Layout; actions: Actions }) {
   );
 }
 
-function StatusBar({ status, actions }: { status: string; actions: Actions }) {
+function StatusBar({
+  status,
+  actions,
+  snapshot,
+}: {
+  status: string;
+  actions: Actions;
+  snapshot: BackendSnapshot | null;
+}) {
   return (
     <footer className="status-line">
       <span>Data age: --</span>
-      <span>Requests: --</span>
+      <span>
+        Requests: {snapshot ? `${snapshot.usage.calls}/${snapshot.usage.cap}` : "--"}
+      </span>
       <span>Connection: {status}</span>
       <button type="button" onClick={() => actions.reset()}>
         Reset layout
@@ -738,6 +840,7 @@ function App() {
   const layout = useLayout();
   const dark = useOsDark();
   const status = useBackendStatus();
+  const snapshot = useBackendState();
   const label = useMemo(windowLabel, []);
   const actions = useMemo<Actions>(
     () => ({
@@ -794,7 +897,7 @@ function App() {
       <div className={`app-shell${dark ? " dark" : ""}`}>
         {label === MAIN ? (
           <>
-            <AccountBar />
+            <AccountBar snapshot={snapshot} />
             <div className="main-body">
               <LeftMenu layout={layout} actions={actions} />
               <WorkArea label={MAIN} dark={dark} />
@@ -803,16 +906,16 @@ function App() {
           </>
         ) : label === layout.command_window ? (
           <>
-            <AccountBar compact />
+            <AccountBar compact snapshot={snapshot} />
             <CommandPanel own />
           </>
         ) : (
           <>
-            <AccountBar compact />
+            <AccountBar compact snapshot={snapshot} />
             <WorkArea label={label} dark={dark} />
           </>
         )}
-        <StatusBar status={status} actions={actions} />
+        <StatusBar status={status} actions={actions} snapshot={snapshot} />
       </div>
     </ShellContext.Provider>
   );

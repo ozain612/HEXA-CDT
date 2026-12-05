@@ -36,7 +36,9 @@ execFileSync(
     join(root, "backend", "build"),
     "--specpath",
     join(root, "backend"),
-    join(root, "backend", "spike_server.py"),
+    "--paths",
+    root,
+    join(root, "backend", "main.py"),
   ],
   { cwd: root, stdio: "inherit" },
 );

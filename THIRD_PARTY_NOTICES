@@ -11,3 +11,23 @@ alpaca-py 0.45.0 (pip)
   License: Apache-2.0
   Source: https://github.com/alpacahq/alpaca-py
   Copyright: Alpaca
+
+fastapi 0.165.1 (pip)
+  License: MIT
+  Source: https://github.com/fastapi/fastapi
+  Copyright: Sebastián Ramírez
+
+uvicorn 0.55.0 (pip)
+  License: BSD-3-Clause
+  Source: https://github.com/encode/uvicorn
+  Copyright: Tom Christie
+
+pydantic 2.14.4 (pip)
+  License: MIT
+  Source: https://github.com/pydantic/pydantic
+  Copyright: Pydantic Services Inc.
+
+tauri-plugin-single-instance 2.5.5 (Rust)
+  License: MIT OR Apache-2.0
+  Source: https://github.com/tauri-apps/plugins-workspace
+  Copyright: Tauri contributors
