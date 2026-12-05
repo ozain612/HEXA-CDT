@@ -17,7 +17,7 @@ All project files live in this repository. Create files only inside it. Use `pat
 These are the intended entry points; the scaffolds are added in milestones 1 and later.
 
 - Tests: `python -m pytest`
-- Backend: `python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000`
+- Backend: `python -m backend.main --token <token>` (random loopback port; prints `PORT=<port>`)
 - UI: `npm --prefix ui run dev`
 - Bot: `python -m bot.main`
 - Lint: `python -m ruff check .` and `npm --prefix ui run lint`

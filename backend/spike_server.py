@@ -48,7 +48,8 @@ def now_ms():
 
 
 class Feed:
-    def __init__(self):
+    def __init__(self, feed="iex"):
+        self.feed = feed if feed in {"iex", "all"} else "iex"
         self.listeners = []
         self.lock = threading.Lock()
         self.status = {"source": "starting", "detail": "starting"}
@@ -111,11 +112,18 @@ class Feed:
             time.sleep(1)
 
     def run_alpaca(self, symbol):
+        from alpaca.data.enums import DataFeed
         from alpaca.data.live import StockDataStream
 
         key = os.environ["ALPACA_API_KEY"]
         secret = os.environ["ALPACA_API_SECRET"]
-        stream = StockDataStream(key, secret, url_override=os.environ.get("ALPACA_STREAM_URL") or None)
+        feed = DataFeed.SIP if self.feed == "all" else DataFeed.IEX
+        stream = StockDataStream(
+            key,
+            secret,
+            feed=feed,
+            url_override=os.environ.get("ALPACA_STREAM_URL") or None,
+        )
 
         async def on_trade(trade):
             trade_time = trade.timestamp

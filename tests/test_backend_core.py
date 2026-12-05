@@ -152,6 +152,24 @@ def test_activity_log_is_append_only_and_redacts_secrets(tmp_path: Path):
     assert json.loads(text.splitlines()[0])["data"]["api_key"] == "[redacted]"
 
 
+def test_new_install_defaults_to_basic_plan(tmp_path: Path, monkeypatch):
+    for name in (
+        "TDPRT_PLAN",
+        "TDPRT_REQUEST_CAP",
+        "TDPRT_MAX_ORDER_SIZE",
+        "TDPRT_MAX_DAILY_LOSS_PERCENT",
+        "TDPRT_TRADING_MODE",
+    ):
+        monkeypatch.setenv(name, "")
+
+    settings = SettingsStore(tmp_path / "settings.json").load()
+
+    assert settings.plan == "basic"
+    assert settings.request_cap == 200
+    assert settings.public()["feed"] == "iex"
+    assert settings.public()["stream_symbol_limit"] == 30
+
+
 def test_settings_env_overrides_the_file(tmp_path: Path, monkeypatch):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"plan": "basic", "request_cap": 200}), encoding="utf-8")

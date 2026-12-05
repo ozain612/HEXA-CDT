@@ -78,7 +78,7 @@ def create_app(
     def get_feed() -> Feed:
         with app.state.feed_lock:
             if app.state.feed is None:
-                app.state.feed = Feed()
+                app.state.feed = Feed(feed=app.state.settings.public()["feed"])
             return app.state.feed
 
     account_cache: dict[str, Any] = {"at": 0.0, "value": None}
@@ -247,6 +247,7 @@ def create_app(
             "has_secret": config["has_secret"],
             "paper": config["paper"],
             "symbol": config["symbol"],
+            "feed": app.state.settings.public()["feed"],
         }
 
     @app.get("/spike/stream")

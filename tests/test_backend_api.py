@@ -47,6 +47,21 @@ def test_guard_rejects_bad_host_origin_and_token(client):
     assert response.headers["access-control-allow-origin"] == "http://tauri.localhost"
 
 
+def test_new_install_saves_basic_plan_and_iex_stream(client, tmp_path):
+    settings = client.get("/api/settings").json()
+    assert settings["plan"] == "basic"
+    assert settings["request_cap"] == 200
+    assert settings["feed"] == "iex"
+    assert settings["stream_symbol_limit"] == 30
+
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["plan"] == "basic"
+    assert saved["request_cap"] == 200
+
+    config = client.get("/spike/config").json()
+    assert config["feed"] == "iex"
+
+
 def test_pause_resume_and_kill_need_manual_confirmation(client):
     assert client.get("/api/state").json()["bot"]["state"] == "paused"
 
