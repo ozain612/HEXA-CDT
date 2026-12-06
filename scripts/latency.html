@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>TDPRT latency harness</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+      #status { padding: 8px 12px; }
+      #chart { width: 1100px; height: 700px; }
+    </style>
+  </head>
+  <body>
+    <div id="status">starting</div>
+    <div id="chart"></div>
+    <script src="/lightweight-charts.js"></script>
+    <script>
+      (async () => {
+        const status = document.getElementById("status");
+        try {
+          const config = await (await fetch("/config")).json();
+          const chart = LightweightCharts.createChart(document.getElementById("chart"), {
+            autoSize: true,
+            layout: { background: { color: "transparent" }, textColor: "#888" },
+            timeScale: { timeVisible: true, secondsVisible: true },
+          });
+          const series = chart.addSeries(LightweightCharts.CandlestickSeries);
+          let candle = null;
+          let count = 0;
+          window.__latency = [];
+          window.__error = "";
+          const response = await fetch(`http://127.0.0.1:${config.port}/spike/stream`, {
+            headers: { "X-TDPRT-Token": config.token },
+          });
+          if (!response.body) throw new Error("no stream body");
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split("\n\n");
+            buffer = parts.pop() ?? "";
+            for (const part of parts) {
+              const line = part.split("\n").find((item) => item.startsWith("data: "));
+              if (!line) continue;
+              const event = JSON.parse(line.slice(6));
+              if (event.type === "status") {
+                status.textContent = `${event.source}: ${event.detail ?? ""}`;
+                continue;
+              }
+              if (event.type !== "trade" || typeof event.price !== "number") continue;
+              const receivedAt = Date.now();
+              const tradeTime = event.trade_time_ms ?? receivedAt;
+              const receipt = Math.max(0, receivedAt - tradeTime);
+              const minute = Math.floor(tradeTime / 60000) * 60;
+              candle =
+                !candle || candle.time !== minute
+                  ? { time: minute, open: event.price, high: event.price, low: event.price, close: event.price }
+                  : {
+                      ...candle,
+                      high: Math.max(candle.high, event.price),
+                      low: Math.min(candle.low, event.price),
+                      close: event.price,
+                    };
+              series.update(candle);
+              const drawnAt = performance.now();
+              count += 1;
+              requestAnimationFrame(() => {
+                window.__latency.push({
+                  tradeCount: count,
+                  receipt,
+                  draw: Math.max(0, performance.now() - drawnAt),
+                  at: Date.now(),
+                });
+              });
+            }
+          }
+        } catch (error) {
+          window.__error = error instanceof Error ? error.message : String(error);
+          status.textContent = `error: ${window.__error}`;
+        }
+      })();
+    </script>
+  </body>
+</html>
