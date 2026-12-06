@@ -1,52 +1,50 @@
 # Current Stage
 
-STOPPED at milestone 3. The parser, confirmation pipeline, AI provider settings, Rules/Rules (Raw) tabs and safety/trading-mode card are committed on branch `milestone-3-parser` (`63a0fee`, docs `80d6687`). A full release build is present and launches. Milestone 4 has not been started because 0b is still open. 0b was attempted on Saturday 2026-12-05; Alpaca reported the market closed, next open Monday 2026-12-07 09:30 ET.
+STOPPED after prep item 6 on branch `prep-before-0b`. Milestone 3 is complete and milestone 4 is not started. 0b is still open because the market-hours latency numbers have not been measured.
 
 ## Done
 
-- Milestone 2 is committed on `milestone-2-rule-engine` (`1c07bf7`): pure trigger engine, 5-minute window average, 50% bar minimum, New York session guard, no lookahead, fake broker and next-open replay.
-- Fixes after milestone 2 are committed on `fixes-after-2` (`1611324`): backend entrypoint documented, saved plan drives the feed, `/spike/config` returns `feed`, and Basic/IEX defaults are tested.
-- `backend/rules.py` now rejects unknown fields, requires the buy amount instead of guessing it, validates status/exit/position limits, and keeps the milestone-2 one-shot buy engine behaviour.
-- `backend/parser.py` converts one sentence to one strict-schema rule, asks for missing amounts, rejects assets outside the asset box, ignores opinion text, and never saves during parse. "Balance" in a balance gate or buy size means cash; "account value", "total" and plain "balance" still ask.
-- `backend/ai.py` supports OpenAI-style providers, OpenRouter/Groq presets, model listing, strict-schema -> JSON mode -> prompt-only test fallback, masked keys, and declarative JSON API definitions (HTTPS except localhost, no code).
-- `backend/rules_store.py` writes rules atomically with a Windows retry; invalid Rules (Raw) leaves the old file untouched. Assets are stored in the asset box.
-- `backend/connections.py` stores Alpaca keys locally, masked, and only allows changes while the bot is paused.
-- Local APIs cover assets, rules CRUD/raw round-trip, parse/confirm, AI provider save/select/models/test, parser tests, API definition test, Alpaca keys, and trading mode.
-- The Command box parses and confirms before saving. The Rules tab edits one changed line at a time and confirms before replacing the old rule. Rules (Raw) is read-only in the UI.
-- The Settings tab has safety limits, Paper/Live opt-in, plan/request cap, Alpaca connection, AI provider/model/test/parser-tests, and the declarative API editor.
-- "Each time" becomes `mode: continuous`; "one position at a time" becomes `max_open_positions: 1`.
-- `.gitignore` now excludes `TDPRT-data/`, `secrets.json` and `providers.json`.
-- The release sidecar was rebuilt from the current backend, fixing the missing Alpaca route (404 on an old sidecar).
-- `backendFetch` now waits for `backend_info` and retries a refused connection, fixing the startup race behind "backend not ready" and the first "Failed to fetch" on Assets.
+- Milestone 1: FastAPI state, local API protection, settings, safety limits, bot states, Activity store, account bar, rate limiter (`c34f283`).
+- Milestone 2: pure trigger engine, 5-minute average, 50% bar minimum, New York session guard, no lookahead, fake broker and replay (`1c07bf7`).
+- Post-2 fixes: backend entrypoint, saved plan drives the feed, Basic/IEX defaults (`1611324`).
+- Milestone 3: parser and confirmation, Rules/Rules (Raw)/Command, Settings safety, Alpaca and AI provider cards, declarative API editor, masked keys (`63a0fee`, docs `80d6687`).
+- Parser decision: "balance" in a cash gate or buy size means cash; "account value", "total" and plain "balance" elsewhere still ask. Golden set is 21 cases (`afc68ef`).
+- 0b script: `scripts/measure-latency.mjs` plus `scripts/latency.html`; self-check and market-closed path work (`1836f81`). It measures a headless Chrome harness, not the Tauri window.
+- Layout persistence: window bounds and Dockview split state are saved and restored; a missing monitor centers the window; Reset layout works (`be59184`). A minimized window no longer overwrites the saved bounds with `-32000` (`770c813`).
+- Lint: `ruff` config and pin, safe fixes, `npm --prefix ui run lint` is `tsc --noEmit` (`407c45b`).
+- GUI regression: `scripts/gui-regression.ps1` uses Windows UIAutomation only. It checks Eject, Move to and return on close (`2b9683c`).
+- Milestone-4 execution API is fixed in `docs/milestone-4-execution.md`; `tests/test_execution.py` has 5 expected-failure tests for the write-ahead order, retry with the same client order ID, restart reconcile, red state and rejected state (`45276c0`).
 
 ## Verified
 
-- `python -m pytest -q`: 48 passed (2 deprecation warnings).
-- `npm --prefix ui run build`: pass.
-- `npm --prefix ui run tauri build`: pass; MSI and NSIS installers written, and the release exe launches standalone with its sidecar (assets API 200).
-- Release sidecar verified after the rebuild: `/api/connections/alpaca`, `/api/assets`, `/api/ai/providers` and `/spike/config` return 200.
-- 0b market check via Alpaca: `is_open=False` on 2026-12-05 10:02 ET; next open 2026-12-07 09:30 ET. No latency numbers were recorded.
-- Golden parser set: 21 cases covering plan examples plus missing amount, opinion, cash balance gates/sizes, ambiguous balance/account value/total and asset outside the box.
-- Mock AI server tests: model listing, bad key, empty model list, strict/JSON/prompt fallback, malformed output, declarative definition validation.
-- API tests: parse/confirm/save, Rules (Raw) all-or-nothing, masked AI keys, paused-only Alpaca key changes, live-mode guards.
-- No real AI provider call was made; parser tests use the mock caller.
-- No desktop GUI smoke was run for the new Rules/Settings/Assets panels.
-- Live mode was not switched on.
+- `python -m pytest -q`: 48 passed, 5 xfailed.
+- `python -m pytest tests/test_execution.py --runxfail -q`: 5 failed only on `NotImplementedError` from the milestone-4 stub.
+- `python -m ruff check .`: pass.
+- `npm --prefix ui run lint`: pass.
+- `cargo test --manifest-path ui/src-tauri/Cargo.toml --lib`: 7 passed.
+- `cargo build --release --manifest-path ui/src-tauri/Cargo.toml`: pass.
+- `scripts/gui-regression.ps1`: `PASS: Eject, Move to, and return on close`.
+- Manual minimize check: the saved `bounds_main` stayed valid after minimizing and killing the app.
+- 0b self-check: 10 samples, `trade-to-receipt` median 1.0 ms and `receipt-to-draw` median 2.3 ms on the harness.
+- 0b market-closed path: exit 2 with `Market closed. Next open: 2026-12-07T09:30:00-05:00. Nothing measured.`
+- Release app launches with its bundled backend sidecar.
 
-## Remaining
+## Not verified
 
-- Manual desktop smoke of the new panels, including Command confirm, Rules edit/update/re-arm/delete, model loading and a real provider test.
-- 0b real paper-stream latency is still unmeasured; the market was closed when attempted. Retry at the next open on Monday 2026-12-07 09:30 ET.
-- Human review is still required for key handling, local API protection and the safety/trading-mode paths.
-- `npm run lint` is not configured and `ruff` is not installed.
-- Window sizes/positions/Dockview split state are still not persisted.
-- Tray Quit remains manually verified only.
+- Real 0b paper-stream latency during US market hours. The market was closed on 2026-12-05.
+- Tray **Quit** clicked by hand. The plugin source confirms it kills the backend process group on Windows, and the automation attempts to open the tray menu failed, so it remains unchecked.
+- Dockview split state by direct interaction; the build, the layout file and the window regression pass, but WebView2 localStorage was not inspected.
+- A real AI provider call, live mode, and any real paper order.
+- The 5 milestone-4 tests are expected failures, not green tests. They fail for the right reason today.
+- Human review of `backend/rules.py`, replay fills, key handling, local API protection and the safety/trading-mode paths.
 
 ## Next
 
-Do not start milestone 4. Run 0b at the next US open: Monday 2026-12-07 09:30 ET. Record trade-to-receipt and receipt-to-draw, then set the targets in plan section 17.
+- Run 0b at the next US open: Monday 2026-12-07 09:30 ET. Record both numbers and set the targets in planning section 17.
+- After 0b, start milestone 4 from `docs/milestone-4-execution.md`: implement `bot/execution.py`, make the 5 tests pass, remove their `xfail` marker, then add the live stream, Activity filters/export and the crash test.
+- Keep live mode off.
 
-STOPPED at: milestone 3
-Done: parser, confirmation, Rules/Rules (Raw), Settings safety and trading mode, AI provider/API editor, tests, full release build.
-Not verified: desktop GUI smoke, real AI call, live opt-in end-to-end, 0b market-hours latency.
-Needs from me: a manual GUI smoke or permission to run it, and a market-open retry for 0b.
+STOPPED at: prep item 6 on `prep-before-0b`
+Done: parser balance decision, 0b latency script, layout persistence, lint, GUI regression, milestone-4 API design and failing tests.
+Not verified: market-hours latency, tray Quit by hand, real AI, live mode, real paper order.
+Needs from me: a market-open retry for 0b, a hand check of tray Quit, and human review of the safety-critical files.
