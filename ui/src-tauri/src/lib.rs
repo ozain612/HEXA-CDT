@@ -206,23 +206,29 @@ fn apply_bounds(window: &WebviewWindow, bounds: Bounds, monitors: &[Bounds]) {
     let _ = window.set_size(PhysicalSize::new(bounds.width, bounds.height));
 }
 
+fn window_bounds(window: &Window) -> Option<Bounds> {
+    if window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some(Bounds {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
 fn save_window_bounds(app: &tauri::AppHandle, label: &str, window: &Window) {
-    let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+    let Some(bounds) = window_bounds(window) else {
         return;
     };
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
     let mut layout = state.layout.lock().unwrap();
-    layout.bounds.insert(
-        label.to_string(),
-        Bounds {
-            x: position.x,
-            y: position.y,
-            width: size.width,
-            height: size.height,
-        },
-    );
+    layout.bounds.insert(label.to_string(), bounds);
     save_layout(app, &layout);
 }
 
@@ -857,6 +863,9 @@ pub fn run() {
                     let mut layout = state.layout.lock().unwrap();
                     for (label, window) in app_handle.webview_windows() {
                         if label != MAIN && !label.starts_with("extra-") {
+                            continue;
+                        }
+                        if window.is_minimized().unwrap_or(false) {
                             continue;
                         }
                         let (Ok(position), Ok(size)) =
