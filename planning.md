@@ -26,7 +26,7 @@ The project will be open source on GitHub. It has **no paid version**: the user 
 - If a command is missing a required field (for example the amount to invest), the parser **asks the user before saving**. It never guesses a missing amount.
 - Opinion sentences ("looks like it will go up") are ignored. Only conditions and actions become rules.
 - Ambiguous wording is shown back as an interpretation for the user to confirm.
-- "Cash" and "equity" are defined terms that match the labels in the account bar (section 11.2). If a command says something ambiguous like "balance" or "account value", the parser asks which one is meant.
+- "Cash" and "equity" are defined terms that match the labels in the account bar (section 11.2). "Balance" inside a balance gate or a buy size (for example "10% of the balance" or "until the balance is under $35") means cash, and the confirmation shows "cash". "Account value", "total", or a plain "balance" elsewhere still asks which one is meant.
 
 ## 3. The two rule files
 
@@ -453,7 +453,7 @@ Users can edit lines directly in the Rules tab and click an **Update** button th
 
 An always-visible bar at the top of the screen shows **Cash** and **Total equity** from the connected Alpaca account, refreshed regularly. The user can glance at it while writing a command and use the correct words.
 
-- **Defined terms:** the two labels are the official words for commands. The parser treats "cash" and "equity" exactly as shown, and asks the user to choose when a command is ambiguous (for example "balance" or "account value").
+- **Defined terms:** the two labels are the official words for commands. The parser treats "cash" and "equity" exactly as shown. "Balance" inside a balance gate or a buy size means cash and is shown as "cash" on confirmation. "Account value", "total", or a plain "balance" elsewhere asks the user to choose.
 - **Detached windows:** a window dragged out of the main window shows a compact version of the bar, so the Command window keeps its reference numbers.
 - **PAPER / LIVE badge:** shown next to the numbers so it is always clear which account is connected.
 - **Bot status and controls:** the bar also shows the bot status (Running, Paused, Halted) with **Pause / Resume** and the **Kill switch** (section 8.2). The compact bar in a detached window has the same controls, so the kill switch is one click away from every window.

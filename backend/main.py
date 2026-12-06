@@ -571,10 +571,10 @@ def create_app(
                 "expect": "needs_clarification",
             },
             {
-                "name": "ambiguous balance",
+                "name": "balance in a buy size means cash",
                 "sentence": "Buy $100 of NVDA with 10% of my balance when it is 1% above its 5-minute average.",
                 "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
-                "expect": "needs_clarification",
+                "expect": "ok",
             },
             {
                 "name": "opinion",

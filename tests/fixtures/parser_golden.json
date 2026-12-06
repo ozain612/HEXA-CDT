@@ -56,8 +56,8 @@
         "message": "Continuous balance rules are not supported yet."
       },
       "expect": {
-        "status": "needs_clarification",
-        "message": "cash"
+        "status": "error",
+        "message": "Continuous balance"
       }
     },
     {
@@ -261,8 +261,108 @@
       }
     },
     {
-      "name": "bad ambiguous balance",
+      "name": "balance in a buy size means cash",
       "sentence": "Buy $100 of NVDA with 10% of my balance when it is 1% above its 5-minute average.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "symbol": "NVDA"
+        }
+      }
+    },
+    {
+      "name": "balance in a gate means cash",
+      "sentence": "Buy $100 of NVDA when it is 1% above its 5-minute average while my balance is at least $100.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "symbol": "NVDA"
+        }
+      }
+    },
+    {
+      "name": "plain balance still asks",
+      "sentence": "Buy $100 of NVDA when it is 1% above its 5-minute average, using my balance.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "cash"
+      }
+    },
+    {
+      "name": "account value still asks",
+      "sentence": "Buy $100 of NVDA when it is 1% above its 5-minute average, using 10% of my account value.",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "trigger",
+          "symbol": "NVDA",
+          "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 100
+          }
+        }
+      },
+      "expect": {
+        "status": "needs_clarification",
+        "message": "cash"
+      }
+    },
+    {
+      "name": "total still asks",
+      "sentence": "Buy $100 of NVDA when it is 1% above its 5-minute average, using 10% of my total.",
       "ai": {
         "status": "ok",
         "rule": {

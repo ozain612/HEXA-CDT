@@ -88,7 +88,8 @@ The supported rule is a single-asset trigger:
 - buy a fixed dollar amount
 - run once or continuously
 - optional hold-minutes exit and position limit
-Return only the schema JSON. Do not invent amounts. If an amount is missing, return needs_clarification. Do not save opinions as rules. Use only an asset from the asset box."""
+Return only the schema JSON. Do not invent amounts. If an amount is missing, return needs_clarification. Do not save opinions as rules. Use only an asset from the asset box.
+"Balance" in a balance gate or a buy size means cash. "Account value" or "total" means equity and must be clarified."""
 
 
 @dataclass
@@ -142,8 +143,21 @@ def _has_amount(text: str) -> bool:
     )
 
 
+def _balance_is_cash(lower: str) -> bool:
+    amount = r"\$?\d[\d,]*(?:\.\d+)?"
+    balance = r"(?:the\s+|my\s+)?(?:brokerage\s+|account\s+)*balance"
+    size = rf"\d+(?:\.\d+)?\s*%\s*of\s+{balance}\b"
+    gate = rf"\b{balance}\s+(?:is\s+)?(?:at\s+least|under|below|above|over)\s+{amount}"
+    return bool(re.search(size, lower) or re.search(gate, lower))
+
+
 def _maybe_ask_before_ai(text: str, lower: str) -> ParseResult | None:
-    if re.search(r"\b(balance|equity|account value)\b", lower):
+    if re.search(r"\b(?:account\s+value|total)\b", lower):
+        return _clarify(
+            "Do you mean cash or the total account value (equity)? "
+            "Please say which one; nothing was saved."
+        )
+    if re.search(r"\bbalance\b", lower) and not _balance_is_cash(lower):
         return _clarify(
             "Do you mean cash or the total account value (equity)? "
             "Please say which one; nothing was saved."
