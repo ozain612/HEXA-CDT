@@ -18,21 +18,21 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.ai import (
-    AiError,
     PRESETS,
+    AiError,
     Provider,
     ProviderStore,
     check_definition,
     check_provider,
     list_models,
 )
-from backend.connections import AlpacaKeyStore, AlpacaKeys
+from backend.connections import AlpacaKeys, AlpacaKeyStore
 from backend.core import (
+    PLAN_CAPS,
+    PLANS,
     ActivityLog,
     BotState,
     BotStateStore,
-    PLAN_CAPS,
-    PLANS,
     RateLimiter,
     Settings,
     SettingsStore,

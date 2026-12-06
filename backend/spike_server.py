@@ -216,14 +216,14 @@ class SpikeHandler(BaseHTTPRequestHandler):
         q = feed.subscribe()
         try:
             initial = {"type": "status", **feed.status, "sent_ms": now_ms()}
-            self.wfile.write(f"data: {json.dumps(initial)}\n\n".encode("utf-8"))
+            self.wfile.write(f"data: {json.dumps(initial)}\n\n".encode())
             self.wfile.flush()
             while True:
                 try:
                     event = q.get(timeout=15)
                 except queue.Empty:
                     event = {"type": "ping", "sent_ms": now_ms()}
-                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return

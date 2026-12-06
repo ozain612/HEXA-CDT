@@ -111,10 +111,10 @@ def test_rejects_wrong_host_header():
     try:
         conn = socket.create_connection(("127.0.0.1", port), timeout=2)
         request = (
-            f"GET /health HTTP/1.1\r\n"
-            f"Host: evil.example\r\n"
-            f"X-TDPRT-Token: test-token\r\n"
-            f"Connection: close\r\n\r\n"
+            "GET /health HTTP/1.1\r\n"
+            "Host: evil.example\r\n"
+            "X-TDPRT-Token: test-token\r\n"
+            "Connection: close\r\n\r\n"
         )
         conn.sendall(request.encode("utf-8"))
         response = b""

@@ -1,4 +1,5 @@
 import json
+from datetime import UTC
 from decimal import Decimal
 from pathlib import Path
 
@@ -37,9 +38,9 @@ def test_daily_loss_limit_halts_when_equity_falls_below_the_floor(tmp_path: Path
 
 
 def test_equity_record_halts_and_survives_restart(tmp_path: Path):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    fixed = datetime(2026, 1, 2, 15, 0, tzinfo=timezone.utc)
+    fixed = datetime(2026, 1, 2, 15, 0, tzinfo=UTC)
     store = BotStateStore(tmp_path / "state.json", Settings(), clock=lambda: fixed)
     store.resume()
     store.record_equity(Decimal("1000"), "acct-1")

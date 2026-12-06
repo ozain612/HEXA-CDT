@@ -156,7 +156,7 @@ class Rule:
     order_id: str | None = None
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> "Rule":
+    def from_json(cls, data: dict[str, Any]) -> Rule:
         if not isinstance(data, dict):
             raise ValueError("rule must be a JSON object")
         _reject_unknown(

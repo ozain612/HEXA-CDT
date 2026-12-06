@@ -18,7 +18,9 @@ def test_golden_parser_set():
 
     for case in cases:
         assets = case.get("assets", [{"symbol": "NVDA", "asset_class": "stock"}])
-        caller = lambda messages, response_format, case=case: json.dumps(case["ai"])
+        def caller(messages, response_format, case=case):
+            return json.dumps(case["ai"])
+
         result = parse_sentence(case["sentence"], PROVIDER, assets, caller=caller)
 
         assert result.status == case["expect"]["status"], case["name"]

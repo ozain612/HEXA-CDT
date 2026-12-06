@@ -193,14 +193,14 @@ def _request_json(
         raise AiError("provider returned invalid JSON") from error
 
 
-def _auth_headers(provider: "Provider") -> dict[str, str]:
+def _auth_headers(provider: Provider) -> dict[str, str]:
     if not provider.api_key:
         return {}
     return {"Authorization": f"Bearer {provider.api_key}"}
 
 
 def _custom_values(
-    provider: "Provider", prompt: str, system: str = "", model: str = ""
+    provider: Provider, prompt: str, system: str = "", model: str = ""
 ) -> dict[str, str]:
     return {
         "api_key": provider.api_key,
@@ -291,7 +291,7 @@ class Provider:
         }
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> "Provider":
+    def from_json(cls, data: dict[str, Any]) -> Provider:
         if not isinstance(data, dict):
             raise ValueError("provider must be an object")
         provider_id = str(data.get("id", "")).strip()

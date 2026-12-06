@@ -5,13 +5,13 @@ import os
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable
-
+from typing import Any
 
 PLAN_CAPS = {"basic": 200, "algo_trader_plus": 10000}
 PLAN_FEEDS = {"basic": "iex", "algo_trader_plus": "all", "custom": "custom"}
@@ -170,7 +170,7 @@ class BotStateStore:
     def __init__(self, path: Path, settings: Settings, clock: Callable[[], datetime] | None = None):
         self.path = Path(path)
         self.settings = settings
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock or (lambda: datetime.now(UTC))
         self.lock = threading.Lock()
         self.halt_reason: str | None = None
         self.daily_start_equity: str | None = None
@@ -276,7 +276,7 @@ class ActivityLog:
 
     def append(self, kind: str, message: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
         entry = {
-            "time": datetime.now(timezone.utc).isoformat(),
+            "time": datetime.now(UTC).isoformat(),
             "kind": kind,
             "message": message,
             "data": redact(data or {}),
