@@ -6,7 +6,8 @@ use std::{
     sync::Mutex,
 };
 use tauri::{
-    Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, Window, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -35,9 +36,18 @@ struct BackendInfo {
     token: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+struct Bounds {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
 #[derive(Clone, Serialize)]
 struct Layout {
     windows: BTreeMap<String, Vec<String>>,
+    bounds: BTreeMap<String, Bounds>,
     command_window: Option<String>,
     command_width: u16,
     menu_collapsed: bool,
@@ -47,6 +57,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             windows: BTreeMap::new(),
+            bounds: BTreeMap::new(),
             command_window: None,
             command_width: DEFAULT_COMMAND_WIDTH,
             menu_collapsed: false,
@@ -120,8 +131,99 @@ fn normalize_layout(mut layout: Layout) -> Layout {
             layout.command_window = None;
         }
     }
+    layout
+        .bounds
+        .retain(|label, _| label == MAIN || label.starts_with("extra-"));
+    for bounds in layout.bounds.values_mut() {
+        bounds.width = bounds.width.clamp(320, 10_000);
+        bounds.height = bounds.height.clamp(240, 10_000);
+    }
     layout.command_width = layout.command_width.clamp(240, 640);
     layout
+}
+
+fn bounds_visible(bounds: &Bounds, monitors: &[Bounds]) -> bool {
+    monitors.iter().any(|monitor| {
+        let left = bounds.x.max(monitor.x);
+        let top = bounds.y.max(monitor.y);
+        let right = (bounds.x + bounds.width as i32).min(monitor.x + monitor.width as i32);
+        let bottom = (bounds.y + bounds.height as i32).min(monitor.y + monitor.height as i32);
+        right - left >= 100 && bottom - top >= 100
+    })
+}
+
+fn center_bounds(bounds: Bounds, monitor: Bounds) -> Bounds {
+    let width = bounds.width.min(monitor.width).max(320);
+    let height = bounds.height.min(monitor.height).max(240);
+    Bounds {
+        x: monitor.x + (monitor.width as i32 - width as i32) / 2,
+        y: monitor.y + (monitor.height as i32 - height as i32) / 2,
+        width,
+        height,
+    }
+}
+
+fn place_bounds(bounds: Bounds, monitors: &[Bounds]) -> Bounds {
+    if monitors.is_empty() || bounds_visible(&bounds, monitors) {
+        return bounds;
+    }
+    center_bounds(bounds, monitors[0])
+}
+
+fn monitor_bounds(app: &tauri::AppHandle) -> Vec<Bounds> {
+    let mut result = Vec::new();
+    if let Ok(Some(primary)) = app.primary_monitor() {
+        let position = primary.position();
+        let size = primary.size();
+        result.push(Bounds {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        });
+    }
+    if let Ok(monitors) = app.available_monitors() {
+        for monitor in monitors {
+            let position = monitor.position();
+            let size = monitor.size();
+            let bounds = Bounds {
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+            };
+            if !result.contains(&bounds) {
+                result.push(bounds);
+            }
+        }
+    }
+    result
+}
+
+fn apply_bounds(window: &WebviewWindow, bounds: Bounds, monitors: &[Bounds]) {
+    let bounds = place_bounds(bounds, monitors);
+    let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+    let _ = window.set_size(PhysicalSize::new(bounds.width, bounds.height));
+}
+
+fn save_window_bounds(app: &tauri::AppHandle, label: &str, window: &Window) {
+    let (Ok(position), Ok(size)) = (window.outer_position(), window.outer_size()) else {
+        return;
+    };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let mut layout = state.layout.lock().unwrap();
+    layout.bounds.insert(
+        label.to_string(),
+        Bounds {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        },
+    );
+    save_layout(app, &layout);
 }
 
 fn layout_path(app: &tauri::AppHandle) -> PathBuf {
@@ -131,10 +233,7 @@ fn layout_path(app: &tauri::AppHandle) -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("layout.txt"))
 }
 
-fn load_layout(app: &tauri::AppHandle) -> Layout {
-    let Ok(text) = fs::read_to_string(layout_path(app)) else {
-        return default_layout();
-    };
+fn parse_layout_text(text: &str) -> Option<Layout> {
     let mut layout = Layout::default();
     let mut found = false;
     for line in text.lines() {
@@ -162,30 +261,49 @@ fn load_layout(app: &tauri::AppHandle) -> Layout {
                     .collect();
                 layout.windows.insert(label.to_string(), list);
             }
+            _ if label.starts_with("bounds_") => {
+                let parts: Vec<i64> = value
+                    .split(',')
+                    .filter_map(|part| part.parse::<i64>().ok())
+                    .collect();
+                if parts.len() == 4 {
+                    layout.bounds.insert(
+                        label.trim_start_matches("bounds_").to_string(),
+                        Bounds {
+                            x: parts[0] as i32,
+                            y: parts[1] as i32,
+                            width: parts[2].clamp(0, u32::MAX as i64) as u32,
+                            height: parts[3].clamp(0, u32::MAX as i64) as u32,
+                        },
+                    );
+                }
+            }
             _ => {}
         }
     }
     if !found {
-        return default_layout();
+        return None;
     }
     let layout = normalize_layout(layout);
     if layout.command_window.is_none() && layout.windows.values().all(Vec::is_empty) {
-        default_layout()
+        Some(default_layout())
     } else {
-        layout
+        Some(layout)
     }
 }
 
-fn save_layout(app: &tauri::AppHandle, layout: &Layout) {
-    let path = layout_path(app);
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+fn layout_text(layout: &Layout) -> String {
     let mut lines: Vec<String> = layout
         .windows
         .iter()
         .map(|(label, keys)| format!("{}={}", label, keys.join(",")))
         .collect();
+    for (label, bounds) in &layout.bounds {
+        lines.push(format!(
+            "bounds_{}={},{},{},{}",
+            label, bounds.x, bounds.y, bounds.width, bounds.height
+        ));
+    }
     if let Some(label) = &layout.command_window {
         lines.push(format!("command={label}"));
     }
@@ -194,7 +312,22 @@ fn save_layout(app: &tauri::AppHandle, layout: &Layout) {
         "menu_collapsed={}",
         u8::from(layout.menu_collapsed)
     ));
-    let _ = fs::write(path, lines.join("\n"));
+    lines.join("\n")
+}
+
+fn load_layout(app: &tauri::AppHandle) -> Layout {
+    let Ok(text) = fs::read_to_string(layout_path(app)) else {
+        return default_layout();
+    };
+    parse_layout_text(&text).unwrap_or_else(default_layout)
+}
+
+fn save_layout(app: &tauri::AppHandle, layout: &Layout) {
+    let path = layout_path(app);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, layout_text(layout));
 }
 
 fn publish_layout(app: &tauri::AppHandle) {
@@ -215,27 +348,50 @@ fn publish_layout(app: &tauri::AppHandle) {
     let _ = app.emit("layout-changed", layout);
 }
 
-fn create_extra_window(app: &tauri::AppHandle, label: &str, title: String) -> Result<(), String> {
+fn create_extra_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    title: String,
+    bounds: Option<Bounds>,
+    monitors: &[Bounds],
+) -> Result<(), String> {
     if app.get_webview_window(label).is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, label.to_string(), WebviewUrl::App("index.html".into()))
-        .title(title)
-        .inner_size(900.0, 700.0)
-        .build()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    let window =
+        WebviewWindowBuilder::new(app, label.to_string(), WebviewUrl::App("index.html".into()))
+            .title(title)
+            .inner_size(900.0, 700.0)
+            .build()
+            .map_err(|error| error.to_string())?;
+    if let Some(bounds) = bounds {
+        apply_bounds(&window, bounds, monitors);
+    }
+    Ok(())
 }
 
 fn ensure_windows(app: &tauri::AppHandle) {
     let layout = app.state::<AppState>().layout.lock().unwrap().clone();
+    let monitors = monitor_bounds(app);
     for (label, keys) in &layout.windows {
         if label != MAIN {
-            let _ = create_extra_window(app, label, window_title(keys));
+            let _ = create_extra_window(
+                app,
+                label,
+                window_title(keys),
+                layout.bounds.get(label).copied(),
+                &monitors,
+            );
         }
     }
     if let Some(label) = &layout.command_window {
-        let _ = create_extra_window(app, label, COMMAND.to_string());
+        let _ = create_extra_window(
+            app,
+            label,
+            COMMAND.to_string(),
+            layout.bounds.get(label).copied(),
+            &monitors,
+        );
     }
     for (label, window) in app.webview_windows() {
         let keep = layout.windows.contains_key(&label)
@@ -268,6 +424,7 @@ fn remove_empty_extras(layout: &mut Layout) {
     let empties = empty_extras(layout);
     for label in empties {
         layout.windows.remove(&label);
+        layout.bounds.remove(&label);
     }
 }
 
@@ -497,6 +654,27 @@ fn reset_layout(app: tauri::AppHandle) -> Result<(), String> {
             let _ = window.close();
         }
     }
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let default_bounds = Bounds {
+            x: 0,
+            y: 0,
+            width: 1200,
+            height: 800,
+        };
+        let monitors = monitor_bounds(&app);
+        let placed = monitors
+            .first()
+            .map(|monitor| center_bounds(default_bounds, *monitor))
+            .unwrap_or(default_bounds);
+        let _ = window.set_size(PhysicalSize::new(placed.width, placed.height));
+        let _ = window.set_position(PhysicalPosition::new(placed.x, placed.y));
+        app.state::<AppState>()
+            .layout
+            .lock()
+            .unwrap()
+            .bounds
+            .insert(MAIN.to_string(), placed);
+    }
     ensure_windows(&app);
     publish_layout(&app);
     Ok(())
@@ -542,8 +720,12 @@ pub fn run() {
                     max_extra = max_extra.max(value);
                 }
             }
+            let main_bounds = saved.bounds.get(MAIN).copied();
             *app.state::<AppState>().layout.lock().unwrap() = saved;
             *app.state::<AppState>().next_extra.lock().unwrap() = max_extra + 1;
+            if let (Some(window), Some(bounds)) = (app.get_webview_window(MAIN), main_bounds) {
+                apply_bounds(&window, bounds, &monitor_bounds(app.handle()));
+            }
             ensure_windows(app.handle());
 
             let token = Uuid::new_v4().to_string();
@@ -628,8 +810,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            let label = window.label().to_string();
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                if label == MAIN || label.starts_with("extra-") {
+                    save_window_bounds(window.app_handle(), &label, window);
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let label = window.label().to_string();
                 if label == MAIN {
                     api.prevent_close();
                     let _ = window.hide();
@@ -643,6 +831,7 @@ pub fn run() {
                         if layout.command_window.as_deref() == Some(&label) {
                             layout.command_window = None;
                         }
+                        layout.bounds.remove(&label);
                         let keys = layout.windows.remove(&label).unwrap_or_default();
                         let main = layout.windows.entry(MAIN.to_string()).or_default();
                         for key in keys {
@@ -663,13 +852,30 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let RunEvent::Exit = event {
-                let layout = app_handle
-                    .state::<AppState>()
-                    .layout
-                    .lock()
-                    .unwrap()
-                    .clone();
-                save_layout(app_handle, &layout);
+                {
+                    let state = app_handle.state::<AppState>();
+                    let mut layout = state.layout.lock().unwrap();
+                    for (label, window) in app_handle.webview_windows() {
+                        if label != MAIN && !label.starts_with("extra-") {
+                            continue;
+                        }
+                        let (Ok(position), Ok(size)) =
+                            (window.outer_position(), window.outer_size())
+                        else {
+                            continue;
+                        };
+                        layout.bounds.insert(
+                            label,
+                            Bounds {
+                                x: position.x,
+                                y: position.y,
+                                width: size.width,
+                                height: size.height,
+                            },
+                        );
+                    }
+                    save_layout(app_handle, &layout);
+                }
                 kill_backend(app_handle);
             }
         });
@@ -736,6 +942,76 @@ mod tests {
         );
         assert_eq!(locations(&layout, "rules"), vec![MAIN]);
         assert!(locations(&layout, "assets").is_empty());
+    }
+
+    #[test]
+    fn layout_file_round_trips_bounds() {
+        let mut layout = default_layout();
+        layout.bounds.insert(
+            MAIN.to_string(),
+            Bounds {
+                x: 100,
+                y: 200,
+                width: 1200,
+                height: 800,
+            },
+        );
+        layout.bounds.insert(
+            "extra-1".to_string(),
+            Bounds {
+                x: 1500,
+                y: 50,
+                width: 900,
+                height: 700,
+            },
+        );
+
+        let parsed = parse_layout_text(&layout_text(&layout)).unwrap();
+
+        assert_eq!(parsed.bounds, layout.bounds);
+        assert_eq!(parsed.windows, layout.windows);
+    }
+
+    #[test]
+    fn missing_monitor_centers_the_window() {
+        let monitors = vec![Bounds {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }];
+        let saved = Bounds {
+            x: 5000,
+            y: 5000,
+            width: 900,
+            height: 700,
+        };
+
+        let placed = place_bounds(saved, &monitors);
+
+        assert_eq!(placed.x, 510);
+        assert_eq!(placed.y, 190);
+        assert_eq!(placed.width, 900);
+        assert_eq!(placed.height, 700);
+        assert!(bounds_visible(&placed, &monitors));
+    }
+
+    #[test]
+    fn visible_monitor_keeps_the_saved_position() {
+        let monitors = vec![Bounds {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }];
+        let saved = Bounds {
+            x: 300,
+            y: 200,
+            width: 800,
+            height: 600,
+        };
+
+        assert_eq!(place_bounds(saved, &monitors), saved);
     }
 
     #[test]

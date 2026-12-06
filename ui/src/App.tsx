@@ -106,6 +106,7 @@ async function backendFetch(path: string, init?: RequestInit) {
 type ShellContextValue = { layout: Layout; actions: Actions; label: string };
 
 const MAIN = "main";
+const DOCK_STATE_PREFIX = "tdprt-dockview:";
 
 const WORKSPACES: {
   key: WorkspaceKey;
@@ -1395,6 +1396,30 @@ function WorkArea({ label, dark }: { label: string; dark: boolean }) {
 
   useEffect(() => {
     if (!api) return;
+    const key = `${DOCK_STATE_PREFIX}${label}`;
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      try {
+        api.fromJSON(JSON.parse(saved));
+      } catch {
+        localStorage.removeItem(key);
+      }
+    }
+    let timer: number | undefined;
+    const disposable = api.onDidLayoutChange(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        localStorage.setItem(key, JSON.stringify(api.toJSON()));
+      }, 300);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      disposable.dispose();
+    };
+  }, [api, label]);
+
+  useEffect(() => {
+    if (!api) return;
     const desired = new Set(workspaces);
     for (const panel of [...api.panels]) {
       if (!desired.has(panel.id as WorkspaceKey)) api.removePanel(panel);
@@ -1740,6 +1765,10 @@ function App() {
         invoke("focus_workspace", { workspace }).catch(console.error);
       },
       reset: () => {
+        for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+          const key = localStorage.key(index);
+          if (key?.startsWith(DOCK_STATE_PREFIX)) localStorage.removeItem(key);
+        }
         invoke("reset_layout").catch(console.error);
       },
       ejectCommand: () => {
