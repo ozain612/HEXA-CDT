@@ -26,6 +26,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import "./App.css";
+import { nextCandle, type Candle } from "./candle";
 
 type WorkspaceKey =
   | "assets"
@@ -329,7 +330,7 @@ function DataSpikeChart() {
   const box = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const candleRef = useRef<{ time: UTCTimestamp; open: number; high: number; low: number; close: number } | null>(null);
+  const candleRef = useRef<Candle | null>(null);
   const [source, setSource] = useState("starting");
   const [detail, setDetail] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -400,18 +401,7 @@ function DataSpikeChart() {
               const tradeTime = event.trade_time_ms ?? receivedAt;
               const receipt = Math.max(0, receivedAt - tradeTime);
               if (event.symbol) setSymbol(event.symbol);
-              const time = Math.floor(tradeTime / 1000) as UTCTimestamp;
-              const minute = (Math.floor(time / 60) * 60) as UTCTimestamp;
-              const current = candleRef.current;
-              const next =
-                !current || current.time !== minute
-                  ? { time: minute, open: event.price, high: event.price, low: event.price, close: event.price }
-                  : {
-                      ...current,
-                      high: Math.max(current.high, event.price),
-                      low: Math.min(current.low, event.price),
-                      close: event.price,
-                    };
+              const next = nextCandle(candleRef.current, event.price, tradeTime);
               candleRef.current = next;
               seriesRef.current?.update(next);
               const drawnAt = performance.now();
