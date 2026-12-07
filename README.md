@@ -8,7 +8,11 @@ The app also includes two research tabs: Recommendations (assets in the news) an
 
 ## Status
 
-Milestone 0a (the Windows desktop-shell spike) is implemented. The Tauri shell uses an SSMS-style layout: a persistent account bar, an always-visible left menu, a Dockview work area and a Command box pinned top right. `Rules` and `Activity` open by default; the left menu opens the seven sub windows. **Eject**, **Move to** or dragging a tab outside the window moves one sub window into a real extra window, and the Command box can be ejected on its own; closing that window returns its contents to the main window. Tabs, command width and menu state are saved, restored and can be reset. The bundled Python backend starts with the app and is protected by a loopback-only token. No trading functionality is implemented yet.
+Milestones 0a, 1, 2 and 3 are implemented on branch work (shell, backend skeleton, rule engine/replay, parser and confirmation pipeline). Window bounds and Dockview split state persist; `scripts/gui-regression.ps1` checks Eject, Move to and return on close.
+
+Milestone 0b is partly done: `scripts/measure-latency.mjs` exists, but real paper-stream latency still needs a US market-hours run (next open: 2026-12-07 09:30 ET). Milestone 4 is not started; only the execution API note and expected-failure tests exist (`docs/milestone-4-execution.md`, `tests/test_execution.py`).
+
+No real orders are placed yet. Paper trading remains the default and live trading stays off.
 
 ## Safety
 
