@@ -10,7 +10,7 @@ The app also includes two research tabs: Recommendations (assets in the news) an
 
 Milestones 0a, 1, 2 and 3 are implemented on branch work (shell, backend skeleton, rule engine/replay, parser and confirmation pipeline). Window bounds and Dockview split state persist; `scripts/gui-regression.ps1` checks Eject, Move to and return on close.
 
-Milestone 0b is partly done: `scripts/measure-latency.mjs` exists, but real paper-stream latency still needs a US market-hours run (next open: 2026-12-07 09:30 ET). Milestone 4 is not started; only the execution API note and expected-failure tests exist (`docs/milestone-4-execution.md`, `tests/test_execution.py`).
+Milestone 0b is partly done: `scripts/measure-latency.mjs` and a 15-minute SPY paper-stream run completed on 2026-12-07 (harness, not the Tauri window). An in-app run on the real Tauri Assets chart also completed the same day (391 s, 251 trades; see `latency-0b-results.txt`). A stale `.env` that overrode the saved Settings key was the cause of the earlier 0-trade chart; it is backed up as `.env.stale-2026-12-07.bak`. Milestone 4 is not started; only the execution API note and expected-failure tests exist (`docs/milestone-4-execution.md`, `tests/test_execution.py`).
 
 No real orders are placed yet. Paper trading remains the default and live trading stays off.
 

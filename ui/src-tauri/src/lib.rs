@@ -686,6 +686,26 @@ fn reset_layout(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn latency_log(app: tauri::AppHandle, line: String) -> Result<(), String> {
+    if std::env::var("TDPRT_DEV_LATENCY_LOG").is_err() {
+        return Ok(());
+    }
+    if line.len() > 512 || line.contains('\n') || line.contains('\r') {
+        return Err("invalid latency line".to_string());
+    }
+    let dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("latency-dev.jsonl"))
+        .map_err(|err| err.to_string())?;
+    writeln!(file, "{line}").map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -708,7 +728,8 @@ pub fn run() {
             focus_command,
             set_command_width,
             set_menu_collapsed,
-            reset_layout
+            reset_layout,
+            latency_log
         ])
         .setup(|app| {
             let saved = load_layout(app.handle());

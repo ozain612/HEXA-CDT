@@ -180,10 +180,10 @@ Spec references use `planning.md` section numbers.
 #### 0b. Data spike
 **Read:** 10.1, 10.6, 11.3, 9 (license). **Level:** `ultra`.
 - [x] Alpaca paper connection works (`alpaca-py`): paper account is active and the stream authenticates on Alpaca's test feed.
-- [ ] Lightweight Charts showing live updates from the paper stream (forming candle built from trades). The chart works against Alpaca's test feed; the paper market was closed during the spike.
-- [x] Both latency numbers measured and recorded on Alpaca's test feed: trade time to receipt 265-392 ms, receipt to drawn 2.1-2.6 ms. Re-measure on the paper stream in market hours.
+- [x] Lightweight Charts showing live updates from the paper stream (forming candle built from trades). Verified in the real app during US market hours on 2026-12-07: 251 SPY trades over 391 s.
+- [x] Both latency numbers measured and recorded on the SPY paper stream in market hours: harness trade time to receipt min 63 / median 73 / p95 212 / max 1030 ms, receipt to drawn min 0.4 / median 1.4 / p95 9.3 / max 50.4 ms; in-app trade time to receipt min 71 / median 77 / p95 168 / max 2324 ms, receipt to drawn min 0.4 / median 1.8 / p95 12.9 / max 18.3 ms (`latency-0b-results.txt`).
 - [x] Lightweight Charts license and attribution requirements checked and noted in `THIRD_PARTY_NOTICES`.
-- **Done when:** a live chart updates from the paper stream, the two latency numbers are recorded, and the latency targets in plan section 17 are set from them. Pending the paper-stream measurement in market hours.
+- **Done when:** a live chart updates from the paper stream, the two latency numbers are recorded, and the latency targets in plan section 17 are set from them. Met on 2026-12-07; section 17 target is receipt-to-drawn `<= 16 ms` (in-app p95 12.9 ms meets it, one 18.3 ms max sample over).
 
 #### 1. Backend skeleton
 **Read:** 8.1, 8.2, 10.3, 11.2, 11.4. **Level:** `lite` for safety limits, bot state and the limiter; `full` for the rest.

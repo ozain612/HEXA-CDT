@@ -47,6 +47,24 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def check_alpaca_keys(key, secret, paper):
+    import urllib.error
+    import urllib.request
+
+    base = "https://paper-api.alpaca.markets" if paper else "https://api.alpaca.markets"
+    request = urllib.request.Request(
+        f"{base}/v2/clock",
+        headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status == 200, ""
+    except urllib.error.HTTPError as exc:
+        return False, f"auth failed ({exc.code})"
+    except Exception as exc:
+        return False, f"key check failed: {type(exc).__name__}"
+
+
 class Feed:
     def __init__(self, feed="iex"):
         self.feed = feed if feed in {"iex", "all"} else "iex"
@@ -117,6 +135,10 @@ class Feed:
 
         key = os.environ["ALPACA_API_KEY"]
         secret = os.environ["ALPACA_API_SECRET"]
+        ok, reason = check_alpaca_keys(key, secret, alpaca_config()["paper"])
+        if not ok:
+            self.set_status("alpaca", reason)
+            return
         feed = DataFeed.SIP if self.feed == "all" else DataFeed.IEX
         stream = StockDataStream(
             key,

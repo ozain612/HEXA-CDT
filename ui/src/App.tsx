@@ -402,9 +402,18 @@ function DataSpikeChart() {
               const drawnAt = performance.now();
               requestAnimationFrame(() => {
                 if (!alive) return;
+                const draw = Math.max(0, performance.now() - drawnAt);
                 setReceiptMs(receipt);
-                setDrawMs(Math.max(0, performance.now() - drawnAt));
+                setDrawMs(draw);
                 setCount((n) => n + 1);
+                void invoke("latency_log", {
+                  line: JSON.stringify({
+                    at_ms: Date.now(),
+                    symbol: event.symbol ?? null,
+                    trade_to_receipt_ms: receipt,
+                    receipt_to_draw_ms: Number(draw.toFixed(2)),
+                  }),
+                }).catch(() => {});
               });
             }
           }

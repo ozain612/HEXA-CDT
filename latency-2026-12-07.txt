@@ -1,0 +1,7 @@
+TDPRT 0b latency
+Date: 2026-12-07
+Market: paper, SPY, 15 minutes
+Trades: 674
+Trade-to-receipt ms: min=63.0 median=73.0 p95=212.0 max=1030.0
+Receipt-to-draw ms: min=0.4 median=1.4 p95=9.3 max=50.4
+Harness: headless Chrome + Lightweight Charts (same chart library as the app)

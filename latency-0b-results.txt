@@ -1,0 +1,39 @@
+﻿TDPRT 0b latency measurement
+Date: 2026-12-07
+Market: US equity market open (Alpaca clock is_open=true at 2026-12-07 09:37:50-05:00 ET before run)
+
+Run 1 (harness, completed) - scripts/measure-latency.mjs
+Label: headless Chrome + Lightweight Charts harness (same chart library as app), NOT the Tauri window
+Symbol/feed: SPY paper IEX
+Duration: 15 minutes (not stopped early)
+End time: 2026-12-07 09:54:10 ET (2026-12-07 20:24:10 +05:30 local)
+Trades: 674
+Trade-to-receipt ms: min=63.0 median=73.0 p95=212.0 max=1030.0
+Receipt-to-draw ms: min=0.4 median=1.4 p95=9.3 max=50.4
+Source file: latency-2026-12-07.txt / latency-harness-run.log
+
+Run 2 (in the app, VERIFIED) - TDPRT release build Assets chart
+Label: in the app (real Tauri/WebView2 window)
+Symbol/feed: SPY paper IEX (backend stream source=alpaca, detail=subscribed SPY)
+Start/end: 2026-12-07 10:57:30 EST to 11:04:01 EST (2026-12-07 21:27:30 to 21:34:01 +05:30 local)
+Duration: 391 seconds (>=5 minutes)
+Trades: 251
+Trade-to-receipt ms: min=71.0 median=77.0 p95=168.0 max=2324.0
+Receipt-to-draw ms: min=0.4 median=1.8 p95=12.9 max=18.3
+Source file: %APPDATA%\com.tdprt.desktop\latency-dev.jsonl (dev flag TDPRT_DEV_LATENCY_LOG=1)
+Log fields per trade: at_ms, symbol, trade_to_receipt_ms, receipt_to_draw_ms. No keys.
+
+Cause of the earlier 0-trade result (fixed):
+- Backend stderr showed `alpaca ... ValueError: auth failed` on the websocket, while the UI still said `subscribed SPY`.
+- Two stale `.env` files (repo root and %APPDATA%\com.tdprt.desktop) held Alpaca keys that did not match the saved Settings key. Because `.env` overrides Settings by design, the stream authenticated with the wrong key.
+- No second process was holding the stream; the 406 connection-limit path was not involved.
+- Fixed by moving both stale files to `.env.stale-2026-12-07.bak`, so the app uses the valid saved Settings key.
+- Code change: the feed now checks the key against Alpaca before starting the stream and reports `auth failed (...)` instead of claiming `subscribed`.
+
+Target check (planning.md section 17): receipt-to-draw target <= 16 ms.
+- median 1.8 ms and p95 12.9 ms pass.
+- max 18.3 ms: one sample of 251 was 2.3 ms over the 16 ms target.
+- Trade-to-receipt has no target (provider-owned); recorded p95 168 ms (max 2324 ms outlier).
+
+Not verified
+- None for the two in-app latency numbers above.
