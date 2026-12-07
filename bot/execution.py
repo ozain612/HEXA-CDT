@@ -171,10 +171,24 @@ class Executor:
         return self._finish(request, order)
 
     def _settle(self, request: OrderRequest) -> ExecutionResult:
-        order = self.broker.get_order(request.client_order_id)
+        try:
+            order = self.broker.get_order(request.client_order_id)
+        except BrokerUnavailable:
+            return ExecutionResult(
+                status="pending", client_order_id=request.client_order_id
+            )
         if order is None:
             return self._submit(request)
         return self._finish(request, order)
+
+    def reject(self, rule: Rule, reason: str) -> ExecutionResult:
+        self._mark_rule(rule.id, "failed", None)
+        self.activity.append(
+            "orders",
+            "order rejected",
+            {"rule_id": rule.id, "symbol": rule.symbol, "reason": reason},
+        )
+        return ExecutionResult(status="failed", reason=reason)
 
     def _finish(self, request: OrderRequest, order: BrokerOrder) -> ExecutionResult:
         if order.state == "filled":

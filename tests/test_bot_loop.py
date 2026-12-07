@@ -1,0 +1,144 @@
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from backend.core import ActivityLog, SafetyLimits
+from backend.rules import Bar, Rule
+from backend.rules_store import RuleStore
+from bot.execution import BrokerOrder, Executor, PendingOrderStore
+from bot.loop import BotLoop
+
+NOW = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+
+
+def _rule(**overrides):
+    data = {
+        "id": "r_0001",
+        "symbol": "NVDA",
+        "condition": {
+            "against": "avg_price_window",
+            "window_minutes": 5,
+            "min_increase_pct": 1,
+        },
+        "action": {"side": "buy", "notional_usd": 100},
+    }
+    data.update(overrides)
+    return Rule.from_json(data)
+
+
+def _bars(symbol="NVDA"):
+    return [
+        Bar(
+            symbol=symbol,
+            start=datetime(2026, 12, 7, 14, minute, tzinfo=UTC),
+            open=100,
+            high=100,
+            low=100,
+            close=100,
+        )
+        for minute in (55, 56, 57, 58, 59)
+    ]
+
+
+class FakeMarket:
+    def __init__(self, price=102.0, age=1.0, stale=False, rows=None):
+        self.price = price
+        self.age = age
+        self.stale = stale
+        self.rows = rows if rows is not None else _bars()
+
+    def quote(self, symbol):
+        return {"price": self.price, "age_seconds": self.age, "stale": self.stale}
+
+    def bars(self, symbol, minutes):
+        return self.rows
+
+
+class FakeBroker:
+    def __init__(self, state="filled"):
+        self.state = state
+        self.requests = []
+        self.known = {}
+
+    def submit_buy(self, request):
+        self.requests.append(request)
+        order = BrokerOrder(
+            client_order_id=request.client_order_id,
+            order_id=f"b-{len(self.requests)}",
+            state=self.state,
+            filled_qty=Decimal("1") if self.state == "filled" else Decimal("0"),
+            filled_avg_price=Decimal("150") if self.state == "filled" else None,
+            reason=None if self.state == "filled" else "no buying power",
+        )
+        self.known[request.client_order_id] = order
+        return order
+
+    def get_order(self, client_order_id):
+        return self.known.get(client_order_id)
+
+
+def _setup(tmp_path, market, *, rule=None, limits=None, state="running", broker=None):
+    rule = rule or _rule()
+    rules = RuleStore(tmp_path / "rules.json")
+    rules.save([rule.to_json()])
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    broker = broker or FakeBroker()
+    executor = Executor(
+        rules, PendingOrderStore(tmp_path / "pending_orders.json"), broker, activity
+    )
+    loop = BotLoop(
+        rules,
+        executor,
+        market,
+        activity,
+        state=lambda: state,
+        limits=lambda: limits or SafetyLimits(),
+        clock=lambda: NOW,
+    )
+    return loop, rules, activity, broker
+
+
+def test_once_rule_places_one_paper_order_and_turns_red(tmp_path):
+    loop, rules, activity, broker = _setup(tmp_path, FakeMarket())
+
+    loop.tick()
+    loop.tick()
+
+    assert len(broker.requests) == 1
+    saved = rules.load()[0]
+    assert saved["status"] == "executed"
+    assert saved["executed_at"]
+    assert "order filled" in [item["message"] for item in activity.read()]
+
+
+def test_stale_quote_blocks_the_order_and_logs_waiting_once(tmp_path):
+    loop, rules, activity, broker = _setup(tmp_path, FakeMarket(stale=True))
+
+    loop.tick()
+    loop.tick()
+
+    assert broker.requests == []
+    assert rules.load()[0]["status"] == "active"
+    waiting = [item for item in activity.read() if item["kind"] == "waiting"]
+    assert len(waiting) == 1
+
+
+def test_paused_bot_evaluates_nothing(tmp_path):
+    loop, _, _, broker = _setup(tmp_path, FakeMarket(), state="paused")
+
+    result = loop.tick()
+
+    assert result.evaluated == 0
+    assert broker.requests == []
+
+
+def test_max_order_size_marks_failed_without_submitting(tmp_path):
+    loop, rules, activity, broker = _setup(
+        tmp_path, FakeMarket(), limits=SafetyLimits(max_order_size=Decimal("50"))
+    )
+
+    loop.tick()
+
+    assert broker.requests == []
+    assert rules.load()[0]["status"] == "failed"
+    reasons = [item["data"].get("reason") for item in activity.read()]
+    assert "above the maximum order size" in reasons

@@ -1,0 +1,146 @@
+"""The bot loop: evaluate once rules, respect the stale-data gate, place orders."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Protocol
+
+from backend.core import SafetyLimits, evaluate_order
+from backend.rules import Bar, Rule, evaluate_rule
+from backend.rules_store import RuleStore
+from bot.execution import ExecutionResult, Executor
+
+STALE_SECONDS = 90
+DEFAULT_POLL_SECONDS = 5.0
+MAX_BACKOFF_SECONDS = 60.0
+
+
+class Market(Protocol):
+    def quote(self, symbol: str) -> dict[str, Any]: ...
+
+    def bars(self, symbol: str, minutes: int) -> list[Bar]: ...
+
+
+def bars_from_rows(symbol: str, rows: list[dict[str, Any]]) -> list[Bar]:
+    bars: list[Bar] = []
+    for row in rows:
+        try:
+            start = datetime.fromisoformat(str(row["start"]).replace("Z", "+00:00"))
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=UTC)
+            bars.append(
+                Bar(
+                    symbol=symbol,
+                    start=start,
+                    open=row["open"],
+                    high=row["high"],
+                    low=row["low"],
+                    close=row["close"],
+                    volume=row.get("volume", 0),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return bars
+
+
+@dataclass
+class TickResult:
+    evaluated: int = 0
+    executed: list[ExecutionResult] = field(default_factory=list)
+    waiting: bool = False
+
+
+class BotLoop:
+    def __init__(
+        self,
+        rules: RuleStore,
+        executor: Executor,
+        market: Market,
+        activity: Any,
+        *,
+        state: Callable[[], str] = lambda: "paused",
+        limits: Callable[[], SafetyLimits] = SafetyLimits,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        poll_seconds: float = DEFAULT_POLL_SECONDS,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.rules = rules
+        self.executor = executor
+        self.market = market
+        self.activity = activity
+        self.state = state
+        self.limits = limits
+        self.clock = clock
+        self.poll_seconds = poll_seconds
+        self.sleep = sleep
+        self._waiting: set[str] = set()
+
+    def reconcile(self) -> list[ExecutionResult]:
+        return self.executor.reconcile()
+
+    def tick(self) -> TickResult:
+        result = TickResult()
+        if self.state() != "running":
+            return result
+
+        now = self.clock()
+        limits = self.limits()
+        for item in self.rules.load():
+            rule = Rule.from_json(item)
+            # shortcut: continuous rules arrive with scan/position limits in milestone 6.
+            if rule.mode != "once" or rule.status != "active":
+                continue
+            result.evaluated += 1
+
+            quote = self.market.quote(rule.symbol)
+            price = quote.get("price")
+            age = quote.get("age_seconds")
+            if (
+                price is None
+                or quote.get("stale", True)
+                or (age is not None and age > STALE_SECONDS)
+            ):
+                result.waiting = True
+                if rule.id not in self._waiting:
+                    self._waiting.add(rule.id)
+                    self.activity.append(
+                        "waiting",
+                        "waiting for data",
+                        {
+                            "rule_id": rule.id,
+                            "symbol": rule.symbol,
+                            "age_seconds": age,
+                        },
+                    )
+                continue
+            self._waiting.discard(rule.id)
+
+            bars = self.market.bars(rule.symbol, rule.condition.window_minutes)
+            decision = evaluate_rule(rule, bars, now, Decimal(str(price)))
+            if not decision.signal:
+                continue
+
+            allowed, reason = evaluate_order("buy", rule.action.notional_usd, limits)
+            if not allowed:
+                self.executor.reject(rule, reason or "blocked by the safety limits")
+                continue
+
+            result.executed.append(self.executor.execute(rule))
+        return result
+
+    def run(self, stop: threading.Event) -> None:
+        self.reconcile()
+        backoff = self.poll_seconds
+        while not stop.is_set():
+            tick = self.tick()
+            if tick.waiting:
+                backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
+            else:
+                backoff = self.poll_seconds
+            stop.wait(backoff)

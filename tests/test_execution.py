@@ -183,3 +183,50 @@ def test_rejected_order_is_failed_not_red(tmp_path):
     assert saved["executed_at"] is None
     assert pending.all() == []
     assert "no buying power" in json.dumps(activity.read())
+
+def test_transient_reconcile_failure_keeps_order_pending(tmp_path):
+    rule = _rule()
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    request = OrderRequest(
+        client_order_id="tdprt-" + "e" * 32,
+        rule_id=rule.id,
+        symbol=rule.symbol,
+        notional=rule.action.notional_usd,
+    )
+    pending.add(request, datetime.now(UTC))
+    broker = FakeBroker()
+
+    def unavailable(_client_order_id):
+        raise BrokerUnavailable("broker down")
+
+    broker.get_order = unavailable
+
+    results = Executor(rules, pending, broker, activity).reconcile()
+
+    assert results == [
+        ExecutionResult(status="pending", client_order_id=request.client_order_id)
+    ]
+    assert broker.requests == []
+    assert pending.all() == [request]
+
+
+def test_reject_marks_failed_without_submitting(tmp_path):
+    rule = _rule()
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    broker = FakeBroker()
+
+    result = Executor(rules, pending, broker, activity).reject(
+        rule, "above the maximum order size"
+    )
+
+    assert result == ExecutionResult(status="failed", reason="above the maximum order size")
+    assert broker.requests == []
+    assert pending.all() == []
+    saved = rules.load()[0]
+    assert saved["status"] == "failed"
+    assert saved["executed_at"] is None
+    assert "above the maximum order size" in json.dumps(activity.read())
