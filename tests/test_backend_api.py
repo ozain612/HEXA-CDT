@@ -374,3 +374,53 @@ def test_market_endpoints_read_the_shared_stream(tmp_path):
     assert quote["price"] == 100.0
     assert quote["symbol"] == "SPY"
     assert bars["bars"][0]["close"] == 100.0
+
+
+def _write_activity(tmp_path, items):
+    (tmp_path / "activity.jsonl").write_text(
+        "\n".join(json.dumps(item) for item in items) + "\n", encoding="utf-8"
+    )
+
+
+def test_activity_filters_and_export(client, tmp_path):
+    _write_activity(
+        tmp_path,
+        [
+            {
+                "time": "t1",
+                "kind": "orders",
+                "message": "order filled",
+                "data": {"rule_id": "r_0001", "symbol": "NVDA"},
+            },
+            {
+                "time": "t2",
+                "kind": "safety",
+                "message": "bot paused",
+                "data": {},
+            },
+            {
+                "time": "t3",
+                "kind": "waiting",
+                "message": "not enough data",
+                "data": {"rule_id": "r_0002", "symbol": "AAPL"},
+            },
+        ],
+    )
+
+    def times(query):
+        return [item["time"] for item in client.get("/api/activity", params=query).json()["items"]]
+
+    assert times({"kind": "orders"}) == ["t1"]
+    assert times({"rule": "r_0002"}) == ["t3"]
+    assert times({"symbol": "nvda"}) == ["t1"]
+    assert times({"q": "not enough"}) == ["t3"]
+
+    csv_response = client.get("/api/activity/export", params={"format": "csv", "kind": "orders"})
+    assert csv_response.status_code == 200
+    assert csv_response.headers["content-type"].startswith("text/csv")
+    assert "order filled" in csv_response.text
+    assert "bot paused" not in csv_response.text
+
+    json_response = client.get("/api/activity/export", params={"format": "json"})
+    assert [item["time"] for item in json_response.json()["items"]] == ["t1", "t2", "t3"]
+    assert client.get("/api/activity/export", params={"format": "xml"}).status_code == 422

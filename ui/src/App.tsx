@@ -66,6 +66,20 @@ type StreamEvent = {
   sent_ms?: number;
 };
 
+type ActivityItem = {
+  time: string;
+  kind: string;
+  message: string;
+  data: Record<string, unknown>;
+};
+
+let pendingHistoryRule: string | null = null;
+
+function requestHistory(ruleId: string) {
+  pendingHistoryRule = ruleId;
+  window.dispatchEvent(new Event("tdprt:history"));
+}
+
 type BackendSnapshot = {
   bot: { state: "running" | "paused" | "halted"; halt_reason: string | null };
   settings: { trading_mode: "paper" | "live" };
@@ -720,6 +734,7 @@ function AssetsPanel() {
 }
 
 function RulesPanel() {
+  const { layout, actions, label } = useShell();
   const [rules, setRules] = useState<RuleRecord[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<{ rule: RuleRecord; line: string } | null>(
@@ -803,6 +818,15 @@ function RulesPanel() {
     }
   };
 
+  const showHistory = (ruleId: string) => {
+    requestHistory(ruleId);
+    const open = Object.keys(layout.windows).find((window) =>
+      layout.windows[window]?.includes("activity"),
+    );
+    if (open) actions.focus("activity");
+    else actions.move("activity", label);
+  };
+
   return (
     <div className="stack">
       <div className="form-row">
@@ -844,7 +868,16 @@ function RulesPanel() {
             const draft = drafts[rule.id] ?? original;
             const changed = draft !== original;
             return (
-              <li key={rule.id}>
+              <li
+                key={rule.id}
+                className={
+                  rule.status === "executed"
+                    ? "rule-executed"
+                    : rule.status === "failed"
+                      ? "rule-failed"
+                      : ""
+                }
+              >
                 <span className={`side ${rule.action.side}`}>
                   {rule.action.side.toUpperCase()}
                 </span>
@@ -876,6 +909,9 @@ function RulesPanel() {
                       Re-arm
                     </button>
                   )}
+                  <button type="button" onClick={() => showHistory(rule.id)}>
+                    History
+                  </button>
                   <button type="button" onClick={() => void remove(rule.id)}>
                     Delete
                   </button>
@@ -883,6 +919,137 @@ function RulesPanel() {
               </li>
             );
           })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const ACTIVITY_KINDS = ["", "orders", "rule", "waiting", "safety", "error"];
+
+function ActivityPanel() {
+  const [kind, setKind] = useState("");
+  const [rule, setRule] = useState(pendingHistoryRule ?? "");
+  const [symbol, setSymbol] = useState("");
+  const [text, setText] = useState("");
+  const [items, setItems] = useState<ActivityItem[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    try {
+      const params = new URLSearchParams({ limit: "200" });
+      if (kind) params.set("kind", kind);
+      if (rule.trim()) params.set("rule", rule.trim());
+      if (symbol.trim()) params.set("symbol", symbol.trim());
+      if (text.trim()) params.set("q", text.trim());
+      const data = await apiJson<{ items: ActivityItem[] }>(`/api/activity?${params}`);
+      setItems(data.items);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "activity load failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    pendingHistoryRule = null;
+    const handler = () => {
+      setRule(pendingHistoryRule ?? "");
+      pendingHistoryRule = null;
+    };
+    window.addEventListener("tdprt:history", handler);
+    return () => window.removeEventListener("tdprt:history", handler);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void load(), 200);
+    return () => window.clearTimeout(timer);
+  }, [kind, rule, symbol, text]);
+
+  const exportAs = async (format: "csv" | "json") => {
+    try {
+      const params = new URLSearchParams({ format });
+      if (kind) params.set("kind", kind);
+      if (rule.trim()) params.set("rule", rule.trim());
+      if (symbol.trim()) params.set("symbol", symbol.trim());
+      if (text.trim()) params.set("q", text.trim());
+      const response = await backendFetch(`/api/activity/export?${params}`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `activity.${format}`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "export failed");
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="form-row">
+        <select
+          aria-label="Activity type"
+          value={kind}
+          onChange={(event) => setKind(event.target.value)}
+        >
+          {ACTIVITY_KINDS.map((item) => (
+            <option key={item || "all"} value={item}>
+              {item || "All types"}
+            </option>
+          ))}
+        </select>
+        <input
+          aria-label="Filter by rule"
+          placeholder="Rule id"
+          value={rule}
+          onChange={(event) => setRule(event.target.value)}
+        />
+        <input
+          aria-label="Filter by symbol"
+          placeholder="Symbol"
+          value={symbol}
+          onChange={(event) => setSymbol(event.target.value.toUpperCase())}
+        />
+        <input
+          aria-label="Search activity"
+          placeholder="Search"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </div>
+      <div className="command-buttons">
+        <button type="button" disabled={busy} onClick={() => void load()}>
+          Refresh
+        </button>
+        <button type="button" onClick={() => void exportAs("csv")}>
+          Export CSV
+        </button>
+        <button type="button" onClick={() => void exportAs("json")}>
+          Export JSON
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {items.length === 0 ? (
+        <p>No entries.</p>
+      ) : (
+        <ul className="plain-list activity-list">
+          {items
+            .slice()
+            .reverse()
+            .map((item, index) => (
+              <li key={`${item.time}-${index}`}>
+                <strong>{item.kind}</strong> {item.message}
+                <small>
+                  {" "}
+                  {new Date(item.time).toLocaleString()} · {JSON.stringify(item.data)}
+                </small>
+              </li>
+            ))}
         </ul>
       )}
     </div>
@@ -1400,6 +1567,7 @@ function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
       {workspace === "assets" && <AssetsPanel />}
       {workspace === "rules" && <RulesPanel />}
       {workspace === "rules-raw" && <RulesRawPanel />}
+      {workspace === "activity" && <ActivityPanel />}
       {workspace === "settings" && <SettingsPanel />}
       {error && <p className="error">{error}</p>}
     </section>

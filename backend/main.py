@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hmac
+import io
 import json
 import os
 import queue
@@ -310,9 +312,74 @@ def create_app(
         activity.append("settings", "settings changed", {"before": old.public(), "after": new.public()})
         return new.public()
 
+    def filtered_activity(
+        kind: str | None, rule: str | None, symbol: str | None, text: str | None
+    ) -> list[dict[str, Any]]:
+        items = activity.read(10**9)
+
+        def matches(item: dict[str, Any]) -> bool:
+            data = item.get("data") or {}
+            if kind and item.get("kind") != kind:
+                return False
+            if rule and data.get("rule_id") != rule:
+                return False
+            if symbol and str(data.get("symbol", "")).upper() != symbol.strip().upper():
+                return False
+            if text:
+                blob = (
+                    str(item.get("message", "")) + " " + json.dumps(data, default=str)
+                ).lower()
+                if text.lower() not in blob:
+                    return False
+            return True
+
+        return [item for item in items if matches(item)]
+
     @app.get("/api/activity")
-    def get_activity(limit: int = Query(default=50, ge=1, le=500)):
-        return {"items": activity.read(limit)}
+    def get_activity(
+        limit: int = Query(default=50, ge=1, le=500),
+        kind: str | None = None,
+        rule: str | None = None,
+        symbol: str | None = None,
+        q: str | None = None,
+    ):
+        items = filtered_activity(kind, rule, symbol, q)
+        return {"items": items[-limit:]}
+
+    @app.get("/api/activity/export")
+    def export_activity(
+        format: str = "json",
+        kind: str | None = None,
+        rule: str | None = None,
+        symbol: str | None = None,
+        q: str | None = None,
+    ):
+        if format not in {"json", "csv"}:
+            return JSONResponse({"error": "format must be json or csv"}, status_code=422)
+        items = filtered_activity(kind, rule, symbol, q)
+        if format == "csv":
+            buffer = io.StringIO()
+            writer = csv.writer(buffer)
+            writer.writerow(["time", "kind", "message", "data"])
+            for item in items:
+                writer.writerow(
+                    [
+                        item.get("time", ""),
+                        item.get("kind", ""),
+                        item.get("message", ""),
+                        json.dumps(item.get("data") or {}, default=str),
+                    ]
+                )
+            return Response(
+                buffer.getvalue(),
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
+            )
+        return Response(
+            json.dumps({"items": items}, indent=2, default=str),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="activity.json"'},
+        )
 
     @app.post("/api/control/pause")
     def pause_bot():

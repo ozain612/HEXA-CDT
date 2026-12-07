@@ -591,3 +591,26 @@ textarea:focus {
   font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
   white-space: pre-wrap;
 }
+
+.rule-executed {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.rule-executed input {
+  color: inherit;
+}
+
+.rule-failed {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.activity-list li {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.activity-list small {
+  color: var(--muted);
+}
