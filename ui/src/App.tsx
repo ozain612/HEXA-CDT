@@ -513,6 +513,8 @@ type AlpacaReply = {
   paper: boolean;
   key_preview: string;
   account_id: string | null;
+  source: string;
+  key_conflict: boolean;
 };
 
 function RulePreview({ rule, line }: { rule: RuleRecord; line: string }) {
@@ -1216,6 +1218,17 @@ function SettingsPanel() {
           {alpaca?.secret_set ? "saved" : "not set"} ·{" "}
           {alpaca?.paper ? "paper" : "live"}
         </p>
+        <p>
+          Source: {alpaca?.source ?? "not set"}
+          {alpaca?.key_conflict
+            ? " — the .env file has a different key. The saved Settings key is used; remove the .env key to silence this."
+            : ""}
+        </p>
+        {alpaca?.key_conflict ? (
+          <p className="error">
+            Warning: Alpaca keys in the .env file and in Settings differ. Settings wins.
+          </p>
+        ) : null}
         <div className="form-row">
           <input id="alpaca-key" placeholder="Key ID (leave blank to keep)" />
           <input id="alpaca-secret" type="password" placeholder="Secret (leave blank to keep)" />

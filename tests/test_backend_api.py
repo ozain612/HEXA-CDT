@@ -1,8 +1,10 @@
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.connections import AlpacaKeys, AlpacaKeyStore
 from backend.main import create_app
 
 TOKEN = "test-token"
@@ -255,3 +257,67 @@ def test_parser_tests_endpoint_runs_small_set(client):
     data = client.post("/api/ai/providers/p_0001/parser-tests").json()
     assert data["total"] == 5
     assert data["passed"] == 5
+
+
+def test_saved_settings_key_wins_over_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY", "env-key")
+    monkeypatch.setenv("ALPACA_API_SECRET", "env-secret")
+    store = AlpacaKeyStore(tmp_path / "secrets.json")
+    store.save(AlpacaKeys(key_id="saved-key", secret="saved-secret", paper=True))
+
+    store.apply(store.load())
+
+    assert os.environ["ALPACA_API_KEY"] == "saved-key"
+    assert os.environ["ALPACA_API_SECRET"] == "saved-secret"
+    assert store.source == "saved in Settings"
+    assert store.conflict is True
+
+
+def test_env_key_is_used_when_settings_is_empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY", "env-key")
+    monkeypatch.setenv("ALPACA_API_SECRET", "env-secret")
+    store = AlpacaKeyStore(tmp_path / "secrets.json")
+
+    store.apply(store.load())
+
+    assert os.environ["ALPACA_API_KEY"] == "env-key"
+    assert os.environ["ALPACA_API_SECRET"] == "env-secret"
+    assert store.source == ".env file"
+    assert store.conflict is False
+
+
+def test_matching_keys_do_not_warn(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY", "same-key")
+    monkeypatch.setenv("ALPACA_API_SECRET", "same-secret")
+    store = AlpacaKeyStore(tmp_path / "secrets.json")
+    store.save(AlpacaKeys(key_id="same-key", secret="same-secret", paper=True))
+
+    store.apply(store.load())
+
+    assert store.source == "saved in Settings"
+    assert store.conflict is False
+
+
+def test_connection_reports_source_and_conflict(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY", "env-key")
+    monkeypatch.setenv("ALPACA_API_SECRET", "env-secret")
+    (tmp_path / "secrets.json").write_text(
+        json.dumps(
+            {"key_id": "saved-key", "secret": "saved-secret", "paper": True}
+        ),
+        encoding="utf-8",
+    )
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        data = client.get("/api/connections/alpaca").json()
+
+    assert data["source"] == "saved in Settings"
+    assert data["key_conflict"] is True
+    assert "saved-secret" not in json.dumps(data)
+    assert os.environ["ALPACA_API_KEY"] == "saved-key"

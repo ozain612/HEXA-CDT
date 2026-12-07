@@ -611,7 +611,12 @@ def create_app(
     @app.get("/api/connections/alpaca")
     def get_alpaca_connection():
         keys = alpaca_keys.load()
-        return {**keys.public(), "account_id": app.state.state_store.account_id}
+        return {
+            **keys.public(),
+            "account_id": app.state.state_store.account_id,
+            "source": alpaca_keys.source,
+            "key_conflict": alpaca_keys.conflict,
+        }
 
     @app.post("/api/connections/alpaca")
     def save_alpaca_connection(payload: AlpacaKeyUpdate):
@@ -634,6 +639,7 @@ def create_app(
             os.environ["ALPACA_API_KEY"] = ""
             os.environ["ALPACA_API_SECRET"] = ""
         os.environ["ALPACA_PAPER"] = "true" if keys.paper else "false"
+        alpaca_keys._mark(keys)
         account_cache["at"] = 0.0
         account_cache["value"] = None
         activity.append(
@@ -641,7 +647,12 @@ def create_app(
             "Alpaca keys changed",
             {"paper": keys.paper, "account_id": app.state.state_store.account_id},
         )
-        return {**keys.public(), "account_id": app.state.state_store.account_id}
+        return {
+            **keys.public(),
+            "account_id": app.state.state_store.account_id,
+            "source": alpaca_keys.source,
+            "key_conflict": alpaca_keys.conflict,
+        }
 
     @app.post("/api/trading-mode")
     def set_trading_mode(payload: TradingModeRequest):

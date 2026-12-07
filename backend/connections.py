@@ -28,6 +28,10 @@ class AlpacaKeys:
 class AlpacaKeyStore:
     def __init__(self, path: Path):
         self.path = Path(path)
+        self.source = "not set"
+        self.conflict = False
+        self.env_key_id = ""
+        self.env_secret = ""
 
     def load(self) -> AlpacaKeys:
         data = _read_json(self.path)
@@ -40,10 +44,23 @@ class AlpacaKeyStore:
     def save(self, keys: AlpacaKeys) -> None:
         _write_json(self.path, keys.to_json())
 
+    def _mark(self, keys: AlpacaKeys) -> None:
+        if keys.key_id:
+            self.source = "saved in Settings"
+            self.conflict = bool(self.env_key_id) and (
+                self.env_key_id != keys.key_id or self.env_secret != keys.secret
+            )
+        else:
+            self.source = ".env file" if self.env_key_id else "not set"
+            self.conflict = False
+
     def apply(self, keys: AlpacaKeys) -> None:
-        if keys.key_id and not os.environ.get("ALPACA_API_KEY"):
+        self.env_key_id = os.environ.get("ALPACA_API_KEY", "")
+        self.env_secret = os.environ.get("ALPACA_API_SECRET", "")
+        if keys.key_id:
             os.environ["ALPACA_API_KEY"] = keys.key_id
-        if keys.secret and not os.environ.get("ALPACA_API_SECRET"):
             os.environ["ALPACA_API_SECRET"] = keys.secret
-        if not os.environ.get("ALPACA_PAPER"):
             os.environ["ALPACA_PAPER"] = "true" if keys.paper else "false"
+        elif not os.environ.get("ALPACA_PAPER"):
+            os.environ["ALPACA_PAPER"] = "true" if keys.paper else "false"
+        self._mark(keys)
