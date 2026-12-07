@@ -757,6 +757,12 @@ function RulesPanel() {
     void load();
   }, []);
 
+  useEffect(() => {
+    if (Object.keys(drafts).length > 0) return;
+    const timer = window.setInterval(() => void load(), 2000);
+    return () => window.clearInterval(timer);
+  }, [drafts]);
+
   const parse = async (text: string, ruleId?: string) => {
     setBusy(true);
     setError("");
@@ -967,6 +973,11 @@ function ActivityPanel() {
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 200);
     return () => window.clearTimeout(timer);
+  }, [kind, rule, symbol, text]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void load(), 2000);
+    return () => window.clearInterval(timer);
   }, [kind, rule, symbol, text]);
 
   const exportAs = async (format: "csv" | "json") => {
