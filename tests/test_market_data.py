@@ -162,3 +162,37 @@ def test_stop_ends_the_thread():
     release.set()
     market.thread.join(timeout=2)
     assert not market.thread.is_alive()
+
+def test_backfill_fetches_bars_once_and_caches():
+    clock = Clock(1000.0)
+    calls = []
+
+    def rest_bars(symbol, start_ms):
+        calls.append((symbol, start_ms))
+        return [{"symbol": symbol, "start": "2026-12-07T14:30:00Z", "close": 100.0}]
+
+    market = MarketData(["SPY"], rest_bars=rest_bars, clock=clock)
+
+    first = market.backfill("spy", 10)
+    second = market.backfill("SPY", 10)
+
+    assert first == second
+    assert calls == [("SPY", int((1000.0 - 11 * 60) * 1000))]
+    assert market.symbol_bars("SPY") == first
+
+
+def test_backfill_failure_cools_down():
+    clock = Clock(1000.0)
+    calls = []
+
+    def rest_bars(symbol, start_ms):
+        calls.append(symbol)
+        raise ConnectionError("down")
+
+    market = MarketData(["SPY"], rest_bars=rest_bars, clock=clock)
+
+    assert market.backfill("SPY") == []
+    assert market.backfill("SPY") == []
+    clock.value += 31
+    assert market.backfill("SPY") == []
+    assert calls == ["SPY", "SPY"]

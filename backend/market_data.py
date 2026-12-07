@@ -73,6 +73,7 @@ class MarketData:
         self.listeners: list[queue.Queue] = []
         self.quotes: dict[str, Quote] = {}
         self.bars: dict[str, list[dict]] = {}
+        self._backfilled: dict[str, float] = {}
         self.mode = "starting"
         self.detail = "starting"
         self.banner: str | None = None
@@ -188,6 +189,26 @@ class MarketData:
     def symbol_bars(self, symbol: str) -> list[dict]:
         with self.lock:
             return list(self.bars.get(symbol.strip().upper(), []))
+
+    def backfill(self, symbol: str, minutes: int = 30) -> list[dict]:
+        symbol = symbol.strip().upper()
+        now = self.clock()
+        with self.lock:
+            existing = self.bars.get(symbol)
+            if existing:
+                return list(existing)
+            if now - self._backfilled.get(symbol, 0.0) < 30:
+                return []
+            self._backfilled[symbol] = now
+        start_ms = int((now - (minutes + 1) * 60) * 1000)
+        try:
+            bars = self._rest_bars(symbol, start_ms)
+        except Exception:  # noqa: BLE001 - a backfill failure is not fatal
+            return []
+        if bars:
+            with self.lock:
+                self.bars[symbol] = bars
+        return bars
 
     def status(self) -> dict:
         with self.lock:

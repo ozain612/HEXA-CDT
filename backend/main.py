@@ -802,8 +802,10 @@ def create_app(
         return get_market().quote(symbol)
 
     @app.get("/api/market/bars/{symbol}")
-    def market_bars(symbol: str):
-        return {"symbol": symbol.strip().upper(), "bars": get_market().symbol_bars(symbol)}
+    def market_bars(symbol: str, minutes: int = Query(default=30, ge=1, le=240)):
+        live = get_market()
+        bars = live.symbol_bars(symbol) or live.backfill(symbol, minutes)
+        return {"symbol": symbol.strip().upper(), "bars": bars}
 
     @app.get("/spike/stream")
     def spike_stream():
