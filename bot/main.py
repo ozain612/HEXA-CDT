@@ -108,7 +108,7 @@ def main() -> int:
         "bot started",
         {
             "trading_mode": settings.trading_mode,
-            "state": "running" if rules.any_running() else "paused",
+            "state": _state(data_dir)(),
         },
     )
     pending = PendingOrderStore(data_dir / "pending_orders.json")
