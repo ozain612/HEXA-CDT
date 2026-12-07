@@ -151,7 +151,7 @@ class BotLoop:
                 self.executor.reject(rule, reason or "blocked by the safety limits")
                 continue
 
-            result.executed.append(self.executor.execute(rule))
+            result.executed.append(self.executor.execute(rule, quote_age=age))
         return result
 
     def run(self, stop: threading.Event) -> None:

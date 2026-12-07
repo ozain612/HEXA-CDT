@@ -116,6 +116,15 @@ def test_once_rule_places_one_paper_order_and_turns_red(tmp_path):
     assert "order filled" in [item["message"] for item in activity.read()]
 
 
+def test_order_sent_records_the_quote_age(tmp_path):
+    loop, _, activity, broker = _setup(tmp_path, FakeMarket(age=2.5))
+
+    loop.tick()
+
+    sent = [item for item in activity.read() if item["message"] == "order sent"]
+    assert sent[0]["data"]["age_seconds"] == 2.5
+
+
 def test_stale_quote_blocks_the_order_and_logs_waiting_once(tmp_path):
     loop, rules, activity, broker = _setup(tmp_path, FakeMarket(stale=True))
 

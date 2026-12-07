@@ -136,10 +136,10 @@ class Executor:
             results.append(self._settle(request))
         return results
 
-    def execute(self, rule: Rule) -> ExecutionResult:
+    def execute(self, rule: Rule, *, quote_age: float | None = None) -> ExecutionResult:
         for request in self.pending.all():
             if request.rule_id == rule.id:
-                return self._settle(request)
+                return self._settle(request, quote_age=quote_age, resubmit=True)
 
         request = OrderRequest(
             client_order_id=self.id_factory(),
@@ -148,9 +148,11 @@ class Executor:
             notional=rule.action.notional_usd,
         )
         self.pending.add(request, datetime.now(UTC))
-        return self._submit(request)
+        return self._submit(request, quote_age)
 
-    def _submit(self, request: OrderRequest) -> ExecutionResult:
+    def _submit(
+        self, request: OrderRequest, quote_age: float | None = None
+    ) -> ExecutionResult:
         try:
             order = self.broker.submit_buy(request)
         except BrokerUnavailable:
@@ -166,11 +168,18 @@ class Executor:
                 "side": "buy",
                 "notional": str(request.notional),
                 "client_order_id": request.client_order_id,
+                "age_seconds": quote_age,
             },
         )
         return self._finish(request, order)
 
-    def _settle(self, request: OrderRequest) -> ExecutionResult:
+    def _settle(
+        self,
+        request: OrderRequest,
+        *,
+        quote_age: float | None = None,
+        resubmit: bool = False,
+    ) -> ExecutionResult:
         try:
             order = self.broker.get_order(request.client_order_id)
         except BrokerUnavailable:
@@ -178,7 +187,11 @@ class Executor:
                 status="pending", client_order_id=request.client_order_id
             )
         if order is None:
-            return self._submit(request)
+            if resubmit:
+                return self._submit(request, quote_age)
+            return ExecutionResult(
+                status="pending", client_order_id=request.client_order_id
+            )
         return self._finish(request, order)
 
     def reject(self, rule: Rule, reason: str) -> ExecutionResult:

@@ -212,6 +212,54 @@ def test_transient_reconcile_failure_keeps_order_pending(tmp_path):
     assert pending.all() == [request]
 
 
+def test_reconcile_does_not_resubmit_an_order_the_broker_never_got(tmp_path):
+    rule = _rule()
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    request = OrderRequest(
+        client_order_id="tdprt-" + "f" * 32,
+        rule_id=rule.id,
+        symbol=rule.symbol,
+        notional=rule.action.notional_usd,
+    )
+    pending.add(request, datetime.now(UTC))
+    broker = FakeBroker()
+
+    results = Executor(rules, pending, broker, activity).reconcile()
+
+    assert results == [
+        ExecutionResult(status="pending", client_order_id=request.client_order_id)
+    ]
+    assert broker.requests == []
+    assert pending.all() == [request]
+    assert [item["message"] for item in activity.read()] == []
+
+
+def test_execute_resubmits_a_pending_order_with_the_same_id(tmp_path):
+    rule = _rule()
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    request = OrderRequest(
+        client_order_id="tdprt-" + "9" * 32,
+        rule_id=rule.id,
+        symbol=rule.symbol,
+        notional=rule.action.notional_usd,
+    )
+    pending.add(request, datetime.now(UTC))
+    broker = FakeBroker()
+
+    result = Executor(rules, pending, broker, activity).execute(rule, quote_age=1.5)
+
+    assert result.status == "executed"
+    assert [item.client_order_id for item in broker.requests] == [
+        request.client_order_id
+    ]
+    sent = [item for item in activity.read() if item["message"] == "order sent"]
+    assert sent[0]["data"]["age_seconds"] == 1.5
+
+
 def test_reject_marks_failed_without_submitting(tmp_path):
     rule = _rule()
     rules = _rules(tmp_path, rule)

@@ -102,8 +102,15 @@ def main() -> int:
         return 2
 
     activity = ActivityLog(data_dir / "activity.jsonl")
-    activity.append("safety", "bot started", {"trading_mode": settings.trading_mode})
     rules = RuleStore(data_dir / "rules.json")
+    activity.append(
+        "safety",
+        "bot started",
+        {
+            "trading_mode": settings.trading_mode,
+            "state": "running" if rules.any_running() else "paused",
+        },
+    )
     pending = PendingOrderStore(data_dir / "pending_orders.json")
     broker = AlpacaBroker.paper(
         os.environ["ALPACA_API_KEY"], os.environ["ALPACA_API_SECRET"]
