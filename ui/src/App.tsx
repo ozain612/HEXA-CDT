@@ -59,6 +59,7 @@ type StreamEvent = {
   type: string;
   source?: string;
   detail?: string;
+  banner?: string | null;
   symbol?: string;
   price?: number;
   trade_time_ms?: number;
@@ -377,7 +378,7 @@ function DataSpikeChart() {
               const event = JSON.parse(line.slice(6)) as StreamEvent;
               if (event.type === "status") {
                 setSource(event.source ?? "unknown");
-                if (event.detail) setDetail(event.detail);
+                setDetail(event.banner ?? event.detail ?? "");
                 continue;
               }
               if (event.type !== "trade" || typeof event.price !== "number") continue;

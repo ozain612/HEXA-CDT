@@ -37,6 +37,7 @@ from backend.core import (
     Settings,
     SettingsStore,
 )
+from backend.market_data import MarketData
 from backend.parser import RULE_SCHEMA, describe, parse_sentence
 from backend.rules import Rule
 from backend.rules_store import AssetStore, RuleStore
@@ -112,6 +113,7 @@ def create_app(
     data_dir: Path,
     env_file: str | None = None,
     feed: Feed | None = None,
+    market: MarketData | None = None,
 ) -> FastAPI:
     load_env(env_file)
     data_dir = Path(data_dir)
@@ -144,7 +146,8 @@ def create_app(
     app.state.alpaca_keys = alpaca_keys
     app.state.ai_caller = None
     app.state.feed = feed
-    app.state.feed_lock = threading.Lock()
+    app.state.market = market
+    app.state.market_lock = threading.Lock()
 
     def selected_provider() -> Provider | None:
         providers_list, selected_id = providers.load()
@@ -155,11 +158,24 @@ def create_app(
                 return provider
         return providers_list[0]
 
-    def get_feed() -> Feed:
-        with app.state.feed_lock:
-            if app.state.feed is None:
-                app.state.feed = Feed(feed=app.state.settings.public()["feed"])
-            return app.state.feed
+    def market_symbols() -> list[str]:
+        symbols = {item["symbol"] for item in assets.assets}
+        symbols |= {
+            str(rule["symbol"])
+            for rule in rules.load()
+            if rule.get("status") == "active"
+        }
+        return sorted(symbols)
+
+    def get_market() -> MarketData:
+        with app.state.market_lock:
+            if app.state.market is None:
+                app.state.market = MarketData(
+                    market_symbols,
+                    feed=app.state.settings.public()["feed"],
+                )
+            app.state.market.start()
+            return app.state.market
 
     account_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
@@ -710,14 +726,34 @@ def create_app(
             "feed": app.state.settings.public()["feed"],
         }
 
+    @app.get("/api/market/status")
+    def market_status():
+        return get_market().status()
+
+    @app.get("/api/market/quote/{symbol}")
+    def market_quote(symbol: str):
+        return get_market().quote(symbol)
+
+    @app.get("/api/market/bars/{symbol}")
+    def market_bars(symbol: str):
+        return {"symbol": symbol.strip().upper(), "bars": get_market().symbol_bars(symbol)}
+
     @app.get("/spike/stream")
     def spike_stream():
-        live_feed = get_feed()
-        source = live_feed.subscribe()
+        live_market = get_market()
+        source = live_market.subscribe()
+        status = live_market.status()
 
         def events():
             try:
-                yield _write_sse({"type": "status", **live_feed.status, "sent_ms": now_ms()})
+                yield _write_sse(
+                    {
+                        "type": "status",
+                        **status,
+                        "source": status["mode"],
+                        "sent_ms": now_ms(),
+                    }
+                )
                 while True:
                     try:
                         event = source.get(timeout=15)
@@ -725,7 +761,7 @@ def create_app(
                         event = {"type": "ping", "sent_ms": now_ms()}
                     yield _write_sse(event)
             finally:
-                live_feed.unsubscribe(source)
+                live_market.unsubscribe(source)
 
         return StreamingResponse(
             events(),

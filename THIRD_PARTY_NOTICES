@@ -12,6 +12,11 @@ alpaca-py 0.45.0 (pip)
   Source: https://github.com/alpacahq/alpaca-py
   Copyright: Alpaca
 
+websockets 17.4 (pip)
+  License: BSD-3-Clause
+  Source: https://github.com/python-websockets/websockets
+  Copyright: Aymeric Augustin and contributors
+
 fastapi 0.165.1 (pip)
   License: MIT
   Source: https://github.com/fastapi/fastapi

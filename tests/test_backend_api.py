@@ -321,3 +321,56 @@ def test_connection_reports_source_and_conflict(tmp_path, monkeypatch):
     assert data["key_conflict"] is True
     assert "saved-secret" not in json.dumps(data)
     assert os.environ["ALPACA_API_KEY"] == "saved-key"
+
+
+class FakeMarket:
+    def __init__(self):
+        self.started = False
+
+    def start(self):
+        self.started = True
+
+    def status(self):
+        return {
+            "mode": "live",
+            "detail": "streaming",
+            "banner": None,
+            "reconnects": 0,
+            "gaps_filled": 0,
+            "symbols": ["SPY"],
+            "last_trade_age_seconds": 1.0,
+        }
+
+    def quote(self, symbol):
+        return {
+            "symbol": symbol.upper(),
+            "price": 100.0,
+            "age_seconds": 1.0,
+            "stale": False,
+            "source": "stream",
+        }
+
+    def symbol_bars(self, symbol):
+        return [{"symbol": symbol.upper(), "close": 100.0}]
+
+
+def test_market_endpoints_read_the_shared_stream(tmp_path):
+    market = FakeMarket()
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+        market=market,
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        status = client.get("/api/market/status").json()
+        quote = client.get("/api/market/quote/spy").json()
+        bars = client.get("/api/market/bars/spy").json()
+
+    assert market.started is True
+    assert status["mode"] == "live"
+    assert quote["price"] == 100.0
+    assert quote["symbol"] == "SPY"
+    assert bars["bars"][0]["close"] == 100.0
