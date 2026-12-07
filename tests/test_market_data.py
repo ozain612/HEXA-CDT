@@ -1,5 +1,7 @@
 import threading
 
+import pytest
+
 from backend.market_data import CONNECTION_LIMIT_BANNER, MarketData, StreamRefused
 
 
@@ -215,3 +217,37 @@ def test_rest_bars_encodes_the_start_timestamp():
 
     url = opener.call_args.args[0].full_url
     assert "%2B00%3A00" in url
+
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "not built: the stream subscribes to every symbol and there is no "
+        "per-symbol delayed overflow past the plan limit; priority order is "
+        "also absent from market_symbols()"
+    ),
+)
+def test_thirty_one_symbols_keep_thirty_on_the_stream_and_delay_the_rest():
+    clock = Clock(1000.0)
+    symbols = [f"S{index:02d}" for index in range(31)]
+    listened = []
+    polled = []
+
+    def listen(seen, on_trade, stop):
+        listened.append(tuple(seen))
+        stop.set()
+
+    def poll(symbol):
+        polled.append(symbol)
+        return {"symbol": symbol, "price": 10.0, "trade_time_ms": 999_000}
+
+    market = MarketData(symbols, listen=listen, poll=poll, clock=clock)
+    market.symbol_limit = 30
+    _run_and_join(market)
+
+    assert listened == [tuple(symbols[:30])]
+    assert polled == [symbols[30]]
+    assert market.status()["mode"] == "live"
+    assert market.quote(symbols[30])["source"] == "delayed"
+
