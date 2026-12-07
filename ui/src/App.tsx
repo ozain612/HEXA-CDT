@@ -1000,11 +1000,28 @@ function RulesPanel() {
     }
   };
 
-  const rearm = async (ruleId: string) => {
+  const rearm = async (rule: RuleRecord, confirm = false) => {
+    setError("");
     try {
-      await apiJson(`/api/rules/${encodeURIComponent(ruleId)}/rearm`, {
-        method: "POST",
-      });
+      const response = await backendFetch(
+        `/api/rules/${encodeURIComponent(rule.id)}/rearm`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm }),
+        },
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        needs_confirm?: boolean;
+      };
+      if (!response.ok) {
+        if (data.needs_confirm && window.confirm(data.error ?? "Re-arm this rule?")) {
+          await rearm(rule, true);
+          return;
+        }
+        throw new Error(data.error || "re-arm failed");
+      }
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "re-arm failed");
@@ -1098,7 +1115,7 @@ function RulesPanel() {
                     Update
                   </button>
                   {(rule.status === "executed" || rule.status === "failed") && (
-                    <button type="button" onClick={() => void rearm(rule.id)}>
+                    <button type="button" onClick={() => void rearm(rule)}>
                       Re-arm
                     </button>
                   )}
@@ -2037,7 +2054,7 @@ function AccountBar({
         {snapshot?.account.equity == null ? "$--" : money.format(snapshot.account.equity)}
       </span>
       <span className="mode-badge">{mode.toUpperCase()}</span>
-      <span className="bot-state" title={snapshot?.bot.halt_reason ?? undefined}>
+      <span className={`bot-state ${state}`} title={snapshot?.bot.halt_reason ?? undefined}>
         {state[0].toUpperCase() + state.slice(1)}
       </span>
       {state === "running" ? (

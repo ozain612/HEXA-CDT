@@ -62,6 +62,10 @@ class ResumeRequest(BaseModel):
     confirm: bool = False
 
 
+class ReArmRequest(BaseModel):
+    confirm: bool = False
+
+
 class AlpacaKeyUpdate(BaseModel):
     key_id: str = ""
     secret: str = ""
@@ -151,6 +155,7 @@ def create_app(
     feed: Feed | None = None,
     market: MarketData | None = None,
     verify_asset: Callable[[str, str], None] | None = None,
+    positions: Callable[[], dict[str, dict[str, float]]] | None = None,
 ) -> FastAPI:
     load_env(env_file)
     data_dir = Path(data_dir)
@@ -219,6 +224,8 @@ def create_app(
     snapshot_cache: dict[str, Any] = {"at": 0.0, "key": (), "value": {}}
 
     def held_positions() -> dict[str, dict[str, float]]:
+        if positions is not None:
+            return positions()
         config = alpaca_config()
         if not (config["has_key"] and config["has_secret"]):
             return {}
@@ -591,16 +598,33 @@ def create_app(
         return rules_payload()
 
     @app.post("/api/rules/{rule_id}/rearm")
-    def rearm_rule(rule_id: str):
+    def rearm_rule(rule_id: str, payload: ReArmRequest | None = None):
+        confirm = payload.confirm if payload else False
         for rule in rules.load():
             if rule["id"] != rule_id:
                 continue
+            side = str(rule.get("action", {}).get("side", ""))
+            symbol = str(rule.get("symbol", "")).upper()
+            position = held_positions().get(symbol)
+            held = bool(position and float(position.get("qty", 0)) > 0)
+            if side == "buy" and held and not confirm:
+                return JSONResponse(
+                    {
+                        "error": f"{symbol} is still held; re-arming BUY buys more.",
+                        "needs_confirm": True,
+                    },
+                    status_code=409,
+                )
             data = dict(rule)
             data["status"] = "active"
             data.pop("executed_at", None)
             data.pop("order_id", None)
             rules.update(rule_id, data)
-            activity.append("rules", "rule re-armed", {"id": rule_id})
+            activity.append(
+                "rules",
+                "rule re-armed",
+                {"id": rule_id, "symbol": symbol, "side": side},
+            )
             return rules_payload()
         return JSONResponse({"error": "rule not found"}, status_code=404)
 

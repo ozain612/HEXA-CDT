@@ -230,8 +230,8 @@ Spec references use `planning.md` section numbers.
 #### 4. One-shot execution
 **Read:** 7, 7.1, 7.2, 11.4, 13. **Level:** `lite` for order logic.
 - [x] Executed state (red), re-arm button, delete ("-"), edit with unsaved marker.
-- [ ] BUY / SELL labels (text, not color alone); failed (orange), Waiting (amber), Running (green), Stopped (grey).
-- [ ] Re-arm rules: record kept in Activity; BUY re-arm while held asks for confirmation; SELL re-arm when nothing held shows "Nothing held, nothing to arm".
+- [~] BUY / SELL labels (text, not color alone); failed (orange), Waiting (amber), Running (green), Stopped (grey). (BUY/SELL are text; failed is orange, running is green, paused is grey, halted is red. The engine has no waiting/running rule state yet, so no amber Waiting chip.)
+- [~] Re-arm rules: record kept in Activity; BUY re-arm while held asks for confirmation; SELL re-arm when nothing held shows "Nothing held, nothing to arm". (Activity record and the BUY-held confirmation are built and verified against the paper account. The SELL check is deferred: the rule engine only accepts BUY until milestone 6.)
 - [x] Activity tab with filters, History link per rule, export.
 - [x] Bot reads current price by **REST polling** within the request cap until milestone 5. (Now the shared stream; moved into milestone 4.)
 - [x] Error handling: retry with the same client order ID; rejected orders become failed; reconciliation on restart before evaluating anything.

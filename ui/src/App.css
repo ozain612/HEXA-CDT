@@ -113,7 +113,15 @@ button:disabled {
 }
 
 .bot-state {
+  color: var(--muted);
+}
+
+.bot-state.running {
   color: var(--ok);
+}
+
+.bot-state.halted {
+  color: var(--error);
 }
 
 .kill {

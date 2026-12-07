@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 
 import pytest
@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend.connections import AlpacaKeys, AlpacaKeyStore
 from backend.main import create_app
+from backend.rules import Rule
 
 TOKEN = "test-token"
 PORT = 54321
@@ -422,6 +423,48 @@ def test_add_asset_checks_the_tradable_list(tmp_path, monkeypatch):
     assert response.status_code == 422
     assert "not tradable" in response.json()["error"]
     assert assets == []
+
+
+def _failed_rule() -> dict:
+    return Rule.from_json(
+        {
+            "id": "r_0001",
+            "type": "trigger",
+            "symbol": "NVDA",
+            "condition": {
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "notional_usd": 100},
+            "status": "failed",
+        }
+    ).to_json()
+
+
+def test_rearm_buy_while_held_asks_for_confirmation(tmp_path):
+    (tmp_path / "rules.json").write_text(
+        json.dumps({"rules": [_failed_rule()]}), encoding="utf-8"
+    )
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+        positions=lambda: {"NVDA": {"qty": 1.0, "avg_entry_price": 100.0}},
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        refused = client.post("/api/rules/r_0001/rearm")
+        after_refused = client.get("/api/rules").json()["rules"][0]["status"]
+        confirmed = client.post("/api/rules/r_0001/rearm", json={"confirm": True})
+        after_confirmed = client.get("/api/rules").json()["rules"][0]["status"]
+
+    assert refused.status_code == 409
+    assert refused.json()["needs_confirm"] is True
+    assert after_refused == "failed"
+    assert confirmed.status_code == 200
+    assert after_confirmed == "active"
 
 
 def _write_activity(tmp_path, items):

@@ -22,10 +22,11 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 - Asset rows: `/api/assets/rows` joins the shared quote, an Alpaca snapshot (delayed fallback, previous close) and the paper positions, and returns price, age, source, quantity, average buy, value, unrealized P/L and today's change per asset. The Assets tab shows them in a table with age, `quiet`, `no trades`, a stale row style, a delayed tag and a market banner, refreshed every three seconds. Rows expand to a lazy 30-minute candlestick preview from `/api/market/bars`.
 - Asset validation: adding a stock now checks Alpaca's tradable list when a key is saved (invalid symbols get 422 and are not saved); the format check still runs without a key. Crypto is format-checked only.
 - Stream detail now changes from `connecting` to `streaming N symbols` once the subscription is accepted.
+- Re-arm safety: re-arming a BUY while the symbol is still held returns 409 with `needs_confirm`, records the re-arm in Activity with side and symbol, and only re-arms after the UI confirmation. The bot-status chip is green when running, grey when paused, red when halted.
 
 ## Verified
 
-- `python -m pytest -q`: 87 passed.
+- `python -m pytest -q`: 88 passed.
 - `python -m ruff check .`: pass.
 - `npm --prefix ui run lint`: pass.
 - `cargo test --manifest-path ui/src-tauri/Cargo.toml --lib`: 7 passed.
@@ -36,6 +37,7 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 - Dry bot loop against the real backend (real quote and bars, fake broker): exactly one simulated order, rule red, Activity `waiting for data`, `order sent`, `order filled`.
 - Real paper order (2026-12-07 12:09 ET): one NVDA fill, 0.038203004 shares at $130.618 ($4.99), broker order ID `36c34862-de51-4884-a90c-fc3ef5222de0`; rule `r_0001` is red, pending orders empty, bot paused after the run.
 - Real `/api/assets/rows` with the saved paper key: NVDA at 131.07 (0.9 s old, `stream`), 1.038203004 shares, average 148.179, value $136.08, unrealized -$17.76, today -5.47%; ABDF returned `no trades`. An invalid symbol `ZZZZZZ` was rejected 422 by the live Alpaca check and not saved.
+- Real re-arm check with the saved paper key: `POST /api/rules/r_0001/rearm` on the held NVDA rule returned 409 `needs_confirm` and did not re-arm.
 
 ## Not verified
 
@@ -45,18 +47,18 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 - The candle-builder replay test (the builder lives in the UI; there is no JS test harness).
 - The Activity export download inside WebView2 (a blob download) and the History link across separate Tauri windows.
 - Daily-loss halting is driven by the backend account poll; the bot only honors the halted state it reads.
-- The BUY/SELL text labels and the re-arm Activity record/confirmation rules in the milestone-4 checklist.
+- The SELL re-arm check ("Nothing held, nothing to arm") is deferred because the rule engine only accepts BUY until milestone 6; the amber Waiting rule chip has no rule state to bind to yet.
 - Tray **Quit** clicked by hand; a real AI provider call; live mode.
 - Human review of `bot/execution.py`, `bot/loop.py`, `bot/broker.py`, `backend/market_data.py`, `backend/assets_view.py`, key handling, local API protection and the safety/trading-mode paths.
 
 ## Next
 
 1. Paper-test gate (build.md section 6): run milestones 0-5 on paper for about a week, read Activity daily, test the kill switch, and review safety defaults before milestone 6.
-2. Finish checklist leftovers if wanted: M4 BUY/SELL labels and re-arm rules; M5 symbol priority, crypto validation/feed, and a UI candle-builder test.
+2. Finish checklist leftovers if wanted: M5 symbol priority, crypto validation/feed, a UI candle-builder test, and the SELL re-arm check once sells exist in milestone 6.
 3. Keep live mode off.
 
 STOPPED at: end of milestone 5 code
-Done: milestone 5 asset rows (live price, age, delayed fallback, positions, P/L, today's change), Alpaca tradable-list check for stocks, Assets table with banners and lazy preview charts, docs and tests; 87 tests pass.
-Not verified: rows/preview in the running Tauri UI, crypto validation and stream, symbol priority beyond 30, candle-builder test, export download in WebView2, cross-window History, M4 label/re-arm leftovers, daily-loss halt without the UI, tray Quit by hand, real AI, live mode.
+Done: milestone 5 asset rows (live price, age, delayed fallback, positions, P/L, today's change), Alpaca tradable-list check for stocks, Assets table with banners and lazy preview charts, BUY re-arm confirmation with Activity record and bot-state colors, docs and tests; 88 tests pass.
+Not verified: rows/preview in the running Tauri UI, crypto validation and stream, symbol priority beyond 30, candle-builder test, export download in WebView2, cross-window History, SELL re-arm (no sell rules yet), amber Waiting chip, daily-loss halt without the UI, tray Quit by hand, real AI, live mode.
 Needs from me: run the paper-test gate for about a week and read the safety-critical code before milestone 6.
 
