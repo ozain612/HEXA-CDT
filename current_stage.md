@@ -1,4 +1,4 @@
-﻿# Current Stage
+# Current Stage
 
 STOPPED after the six paper-gate items and the two follow-up safety decisions, merged into `main` (not pushed). Milestone 4 is merged, and milestone 5 rows, validation, live prices, age/source and preview charts are built and tested. The paper-test gate before milestone 6 is next and needs about a week of running; it has not started.
 
@@ -34,7 +34,7 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions, m
 
 ## Verified
 
-- `python -m pytest -q`: 100 passed, 1 xfailed.
+- `python -m pytest -q`: 101 passed, 1 xfailed.
 - `python -m ruff check .`: pass.
 - `npm --prefix ui run lint`: pass.
 - `node --test tests/candle.test.ts`: 5 passed.
@@ -70,7 +70,7 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions, m
 3. Keep live mode off.
 
 STOPPED at: six paper-gate items plus the account-poll and crypto decisions, merged into `main` (not pushed); the paper gate has not started
-Done: account-poll fail-safe (buys blocked without fresh data, sells never blocked, auto-resume, no halt) with failure/recovery tests; crypto removed from the UI, parser and assets API; Assets table scroll fix; candle builder with 5 tests; 30-symbol cap recorded as xfail; daily summary command plus 406/reconnect/bot-start events; release app rebuilt and confirmed on the bundled backend and saved paper key; 100 tests pass, 1 xfailed.
+Done: account-poll fail-safe (buys blocked without fresh data, sells never blocked, auto-resume, no halt) with failure/recovery tests; crypto removed from the UI, parser and assets API; Assets table scroll fix; candle builder with 5 tests; 30-symbol cap recorded as xfail; daily summary command plus 406/reconnect/bot-start events; release app rebuilt and confirmed on the bundled backend and saved paper key; 101 tests pass, 1 xfailed.
 Not verified: pixel-level UI look, symbol priority beyond 30, the bot reading live account freshness from Alpaca, cross-window History, SELL execution and re-arm (M6), amber Waiting chip, tray Quit by hand, real AI, live mode.
 Needs from me: read the safety-critical code and run the paper gate for about a week before milestone 6.
 
