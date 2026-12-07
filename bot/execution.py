@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Protocol
 
-from backend.core import ActivityLog
+from backend.core import ActivityLog, _read_json, _write_json
 from backend.rules import Rule
 from backend.rules_store import RuleStore
 
@@ -62,7 +63,7 @@ class PendingOrders(Protocol):
 
 def new_client_order_id() -> str:
     """Return the one ID reused by every retry of this order."""
-    raise NotImplementedError
+    return "tdprt-" + uuid.uuid4().hex
 
 
 class PendingOrderStore:
@@ -71,14 +72,46 @@ class PendingOrderStore:
     def __init__(self, path: Path):
         self.path = Path(path)
 
+    def _records(self) -> list[dict[str, object]]:
+        data = _read_json(self.path)
+        return [item for item in data.get("orders", []) if isinstance(item, dict)]
+
+    def _save(self, records: list[dict[str, object]]) -> None:
+        _write_json(self.path, {"orders": records})
+
     def add(self, request: OrderRequest, created_at: datetime) -> None:
-        raise NotImplementedError
+        records = [
+            item for item in self._records() if item.get("rule_id") != request.rule_id
+        ]
+        records.append(
+            {
+                "client_order_id": request.client_order_id,
+                "rule_id": request.rule_id,
+                "symbol": request.symbol,
+                "notional": str(request.notional),
+                "created_at": created_at.isoformat(),
+            }
+        )
+        self._save(records)
 
     def all(self) -> list[OrderRequest]:
-        raise NotImplementedError
+        return [
+            OrderRequest(
+                client_order_id=str(item["client_order_id"]),
+                rule_id=str(item["rule_id"]),
+                symbol=str(item["symbol"]),
+                notional=Decimal(str(item["notional"])),
+            )
+            for item in self._records()
+        ]
 
     def remove(self, client_order_id: str) -> None:
-        raise NotImplementedError
+        records = [
+            item
+            for item in self._records()
+            if item.get("client_order_id") != client_order_id
+        ]
+        self._save(records)
 
 
 class Executor:
@@ -98,7 +131,105 @@ class Executor:
         self.id_factory = id_factory
 
     def reconcile(self) -> list[ExecutionResult]:
-        raise NotImplementedError
+        results = []
+        for request in list(self.pending.all()):
+            results.append(self._settle(request))
+        return results
 
     def execute(self, rule: Rule) -> ExecutionResult:
-        raise NotImplementedError
+        for request in self.pending.all():
+            if request.rule_id == rule.id:
+                return self._settle(request)
+
+        request = OrderRequest(
+            client_order_id=self.id_factory(),
+            rule_id=rule.id,
+            symbol=rule.symbol,
+            notional=rule.action.notional_usd,
+        )
+        self.pending.add(request, datetime.now(UTC))
+        return self._submit(request)
+
+    def _submit(self, request: OrderRequest) -> ExecutionResult:
+        try:
+            order = self.broker.submit_buy(request)
+        except BrokerUnavailable:
+            return ExecutionResult(
+                status="pending", client_order_id=request.client_order_id
+            )
+        self.activity.append(
+            "orders",
+            "order sent",
+            {
+                "rule_id": request.rule_id,
+                "symbol": request.symbol,
+                "side": "buy",
+                "notional": str(request.notional),
+                "client_order_id": request.client_order_id,
+            },
+        )
+        return self._finish(request, order)
+
+    def _settle(self, request: OrderRequest) -> ExecutionResult:
+        order = self.broker.get_order(request.client_order_id)
+        if order is None:
+            return self._submit(request)
+        return self._finish(request, order)
+
+    def _finish(self, request: OrderRequest, order: BrokerOrder) -> ExecutionResult:
+        if order.state == "filled":
+            self._mark_rule(request.rule_id, "executed", order.order_id)
+            self.activity.append(
+                "orders",
+                "order filled",
+                {
+                    "rule_id": request.rule_id,
+                    "symbol": request.symbol,
+                    "client_order_id": request.client_order_id,
+                    "order_id": order.order_id,
+                    "filled_qty": str(order.filled_qty),
+                    "filled_avg_price": (
+                        str(order.filled_avg_price)
+                        if order.filled_avg_price is not None
+                        else None
+                    ),
+                },
+            )
+            self.pending.remove(request.client_order_id)
+            return ExecutionResult(
+                status="executed", client_order_id=request.client_order_id
+            )
+
+        if order.state in {"rejected", "canceled"}:
+            reason = order.reason or order.state
+            self._mark_rule(request.rule_id, "failed", None)
+            self.activity.append(
+                "orders",
+                "order rejected",
+                {
+                    "rule_id": request.rule_id,
+                    "symbol": request.symbol,
+                    "client_order_id": request.client_order_id,
+                    "order_id": order.order_id,
+                    "reason": reason,
+                },
+            )
+            self.pending.remove(request.client_order_id)
+            return ExecutionResult(
+                status="failed",
+                client_order_id=request.client_order_id,
+                reason=reason,
+            )
+
+        return ExecutionResult(status="pending", client_order_id=request.client_order_id)
+
+    def _mark_rule(self, rule_id: str, status: str, order_id: str | None) -> None:
+        rules = self.rules.load()
+        for item in rules:
+            if item.get("id") == rule_id:
+                item["status"] = status
+                item["executed_at"] = (
+                    datetime.now(UTC).isoformat() if status == "executed" else None
+                )
+                item["order_id"] = order_id
+        self.rules.save(rules)

@@ -3,8 +3,6 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal
 
-import pytest
-
 from backend.core import ActivityLog
 from backend.rules import Rule
 from backend.rules_store import RuleStore
@@ -16,10 +14,6 @@ from bot.execution import (
     OrderRequest,
     PendingOrderStore,
     new_client_order_id,
-)
-
-pytestmark = pytest.mark.xfail(
-    strict=True, reason="milestone 4 executor stub; remove this marker when implemented"
 )
 
 
