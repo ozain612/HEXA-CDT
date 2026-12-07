@@ -57,6 +57,10 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 2. Finish checklist leftovers if wanted: M5 symbol priority, crypto validation/feed, a UI candle-builder test, and the SELL re-arm check once sells exist in milestone 6.
 3. Keep live mode off.
 
+## Open questions
+
+- **Crypto in the asset box.** Crypto is offered in the asset box, the parser accepts `asset_class: "crypto"`, and it is format-checked only: not validated against Alpaca and not carried by the stock stream. Should Crypto be removed from the asset box until validation and a stream exist, or stay with a clear "not validated" note? Not decided.
+
 STOPPED at: end of milestone 5 code
 Done: milestone 5 asset rows (live price, age, delayed fallback, positions, P/L, today's change), Alpaca tradable-list check for stocks, Assets table with banners and lazy preview charts, BUY re-arm confirmation with Activity record and bot-state colors, docs and tests; 88 tests pass.
 Not verified: rows/preview in the running Tauri UI, crypto validation and stream, symbol priority beyond 30, candle-builder test, export download in WebView2, cross-window History, SELL re-arm (no sell rules yet), amber Waiting chip, daily-loss halt without the UI, tray Quit by hand, real AI, live mode.
