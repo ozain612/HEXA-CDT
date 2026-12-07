@@ -10,6 +10,10 @@ import queue
 import socket
 import threading
 import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -28,6 +32,7 @@ from backend.ai import (
     check_provider,
     list_models,
 )
+from backend.assets_view import asset_row
 from backend.connections import AlpacaKeys, AlpacaKeyStore
 from backend.core import (
     PLAN_CAPS,
@@ -108,6 +113,35 @@ def _write_sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
+def _iso_to_ms(value: str) -> int:
+    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def _verify_asset_alpaca(symbol: str, asset_class: str) -> None:
+    config = alpaca_config()
+    if not (config["has_key"] and config["has_secret"]):
+        return
+    if asset_class != "stock":
+        # shortcut: crypto is format-checked only until the crypto stream lands
+        return
+    try:
+        from alpaca.trading.client import TradingClient
+        from alpaca.trading.enums import AssetStatus
+
+        client = TradingClient(
+            os.environ["ALPACA_API_KEY"],
+            os.environ["ALPACA_API_SECRET"],
+            paper=config["paper"],
+        )
+        asset = client.get_asset(symbol)
+    except Exception as error:  # noqa: BLE001 - show a short reason in the UI
+        raise ValueError(
+            f"could not verify {symbol} with Alpaca ({type(error).__name__})"
+        ) from error
+    if not asset.tradable or asset.status != AssetStatus.ACTIVE:
+        raise ValueError(f"{symbol} is not tradable on Alpaca right now")
+
+
 def create_app(
     *,
     token: str,
@@ -116,6 +150,7 @@ def create_app(
     env_file: str | None = None,
     feed: Feed | None = None,
     market: MarketData | None = None,
+    verify_asset: Callable[[str, str], None] | None = None,
 ) -> FastAPI:
     load_env(env_file)
     data_dir = Path(data_dir)
@@ -148,6 +183,7 @@ def create_app(
     app.state.alpaca_keys = alpaca_keys
     app.state.ai_caller = None
     app.state.feed = feed
+    app.state.verify_asset = verify_asset or _verify_asset_alpaca
     app.state.market = market
     app.state.market_lock = threading.Lock()
 
@@ -178,6 +214,73 @@ def create_app(
                 )
             app.state.market.start()
             return app.state.market
+
+    positions_cache: dict[str, Any] = {"at": 0.0, "value": {}}
+    snapshot_cache: dict[str, Any] = {"at": 0.0, "key": (), "value": {}}
+
+    def held_positions() -> dict[str, dict[str, float]]:
+        config = alpaca_config()
+        if not (config["has_key"] and config["has_secret"]):
+            return {}
+        now = time.monotonic()
+        if now - positions_cache["at"] < 5:
+            return positions_cache["value"]
+        result: dict[str, dict[str, float]] = {}
+        try:
+            from alpaca.trading.client import TradingClient
+
+            client = TradingClient(
+                os.environ["ALPACA_API_KEY"],
+                os.environ["ALPACA_API_SECRET"],
+                paper=config["paper"],
+            )
+            for item in client.get_all_positions():
+                result[item.symbol] = {
+                    "qty": float(item.qty),
+                    "avg_entry_price": float(item.avg_entry_price),
+                }
+        except Exception:  # noqa: BLE001 - the rows fall back to no position
+            result = {}
+        positions_cache.update({"at": now, "value": result})
+        return result
+
+    def market_snapshots(symbols: list[str]) -> dict[str, dict[str, Any]]:
+        config = alpaca_config()
+        if not symbols or not (config["has_key"] and config["has_secret"]):
+            return {}
+        key = tuple(sorted({symbol.strip().upper() for symbol in symbols}))
+        now = time.monotonic()
+        if key == snapshot_cache["key"] and now - snapshot_cache["at"] < 30:
+            return snapshot_cache["value"]
+        request = urllib.request.Request(
+            "https://data.alpaca.markets/v2/stocks/snapshots?symbols="
+            + ",".join(key)
+            + "&feed=iex",
+            headers={
+                "APCA-API-KEY-ID": os.environ["ALPACA_API_KEY"],
+                "APCA-API-SECRET-KEY": os.environ["ALPACA_API_SECRET"],
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, ValueError, OSError):
+            data = {}
+        result: dict[str, dict[str, Any]] = {}
+        if isinstance(data, dict):
+            for symbol in key:
+                item = data.get(symbol)
+                if not isinstance(item, dict):
+                    continue
+                trade = item.get("latestTrade") or {}
+                previous = item.get("prevDailyBar") or {}
+                result[symbol] = {
+                    "price": trade.get("p"),
+                    "trade_time_ms": _iso_to_ms(trade["t"]) if trade.get("t") else None,
+                    "prev_close": previous.get("c"),
+                }
+        snapshot_cache.update({"at": now, "key": key, "value": result})
+        return result
 
     account_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
@@ -417,13 +520,42 @@ def create_app(
     def get_assets():
         return {"assets": assets.assets}
 
+    @app.get("/api/assets/rows")
+    def get_asset_rows():
+        market = get_market()
+        symbols = [item["symbol"] for item in assets.assets]
+        positions = held_positions()
+        snapshots = market_snapshots(symbols)
+        now_ms = int(time.time() * 1000)
+        rows = [
+            asset_row(
+                item,
+                market.quote(item["symbol"]),
+                snapshots.get(item["symbol"]),
+                positions.get(item["symbol"]),
+                now_ms,
+            )
+            for item in assets.assets
+        ]
+        status = market.status()
+        return {
+            "rows": rows,
+            "market": {
+                "mode": status["mode"],
+                "detail": status["detail"],
+                "banner": status["banner"],
+            },
+        }
+
     @app.post("/api/assets")
     def add_asset(update: AssetUpdate):
         try:
-            result = assets.add(update.symbol, update.asset_class)
+            symbol = assets.validate(update.symbol, update.asset_class)
+            app.state.verify_asset(symbol, update.asset_class)
+            result = assets.add(symbol, update.asset_class)
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=422)
-        activity.append("assets", "asset added", {"symbol": update.symbol.upper()})
+        activity.append("assets", "asset added", {"symbol": symbol})
         return {"assets": result}
 
     @app.delete("/api/assets/{symbol}")

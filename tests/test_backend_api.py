@@ -376,6 +376,54 @@ def test_market_endpoints_read_the_shared_stream(tmp_path):
     assert bars["bars"][0]["close"] == 100.0
 
 
+def test_asset_rows_follow_the_stream(tmp_path, monkeypatch):
+    for name in ("ALPACA_API_KEY", "ALPACA_API_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    market = FakeMarket()
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+        market=market,
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        added = client.post("/api/assets", json={"symbol": "NVDA"})
+        rows = client.get("/api/assets/rows").json()
+
+    assert added.status_code == 200
+    assert rows["rows"][0]["symbol"] == "NVDA"
+    assert rows["rows"][0]["price"] == 100.0
+    assert rows["rows"][0]["source"] == "stream"
+    assert rows["rows"][0]["quantity"] == 0.0
+    assert rows["market"]["mode"] == "live"
+
+
+def test_add_asset_checks_the_tradable_list(tmp_path, monkeypatch):
+    for name in ("ALPACA_API_KEY", "ALPACA_API_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+
+    def refuse(symbol, asset_class):
+        raise ValueError(f"{symbol} is not tradable")
+
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+        verify_asset=refuse,
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        response = client.post("/api/assets", json={"symbol": "ZZZZ"})
+        assets = client.get("/api/assets").json()["assets"]
+
+    assert response.status_code == 422
+    assert "not tradable" in response.json()["error"]
+    assert assets == []
+
+
 def _write_activity(tmp_path, items):
     (tmp_path / "activity.jsonl").write_text(
         "\n".join(json.dumps(item) for item in items) + "\n", encoding="utf-8"

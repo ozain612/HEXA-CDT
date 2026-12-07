@@ -308,6 +308,7 @@ class MarketData:
             for message in self._messages(socket.recv(timeout=10)):
                 self._raise_on_error(message)
             socket.send(json.dumps({"action": "subscribe", "trades": symbols}))
+            self._set("live", f"streaming {len(symbols)} symbols")
             while not stop.is_set():
                 try:
                     raw = socket.recv(timeout=5)

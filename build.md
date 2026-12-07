@@ -240,15 +240,15 @@ Spec references use `planning.md` section numbers.
 
 #### 5. Asset box and live data
 **Read:** 4, 10.1, 10.6, 11.3. **Level:** `full`.
-- [ ] Asset box: symbol + asset class, validated against Alpaca's tradable list. Phase 1: stocks, ETFs, crypto.
-- [ ] Assets tab rows (price, quantity, average buy, value, unrealized P/L, today's change) and lazy preview charts.
-- [ ] One shared WebSocket stream; backend pushes to every window over a local WebSocket (same token).
-- [ ] Symbol priority: active rules, open positions, open charts, Assets rows. REST polling labeled "delayed" beyond the plan's symbol limit.
-- [ ] Data-age indicator; "no recent trades" for quiet stocks; stale banner when the stream is down.
-- [ ] Reconnect with backoff; gap filled from REST bars.
-- [ ] Bot's current price switches from polling to the shared stream.
-- [ ] Tests: replayed trades through the candle builder; dropped connection filled without a hole.
-- **Done when:** rows update live, a stale or dropped stream shows its banner, and the stream falls back to REST bars without a gap.
+- [x] Asset box: symbol + asset class, validated against Alpaca's tradable list. Phase 1: stocks, ETFs, crypto. (Stocks/ETFs check `get_asset` when a key is saved; crypto is format-checked only.)
+- [x] Assets tab rows (price, quantity, average buy, value, unrealized P/L, today's change) and lazy preview charts.
+- [~] One shared WebSocket stream; backend pushes to every window over a local WebSocket (same token). (The upstream is one shared Alpaca stream; windows use SSE for the spike and a 3-second poll for the Assets rows. Transport is SSE, not a local WebSocket.)
+- [ ] Symbol priority: active rules, open positions, open charts, Assets rows. REST polling labeled "delayed" beyond the plan's symbol limit. (Not built; the 30-symbol Basic limit is not reached.)
+- [x] Data-age indicator; "no recent trades" for quiet stocks; stale banner when the stream is down.
+- [x] Reconnect with backoff; gap filled from REST bars.
+- [x] Bot's current price switches from polling to the shared stream.
+- [~] Tests: replayed trades through the candle builder; dropped connection filled without a hole. (Gap fill is tested; the candle builder is UI-only and has no test.)
+- **Done when:** rows update live, a stale or dropped stream shows its banner, and the stream falls back to REST bars without a gap. **Met 2026-12-07 (code):** rows refresh every three seconds from the shared stream with a delayed snapshot fallback; the Assets banner shows non-live modes and each row shows age/quiet/no trades; gap fill is tested.
 
 ---
 

@@ -1,6 +1,6 @@
 ﻿# Current Stage
 
-STOPPED at the end of milestone 4 on branch `milestone-4-execution`. Milestone 4 is done: the real paper order ran, the rule turned red, and Activity has the history. Milestone 5 (asset box and live data polish) has not started.
+STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Milestone 4 is merged into `main`. Milestone 5 rows, validation, live prices, age/source and preview charts are built and tested; the skipped checklist items are listed below. The paper-test gate before milestone 6 is next and needs about a week of running.
 
 ## Done
 
@@ -19,10 +19,13 @@ STOPPED at the end of milestone 4 on branch `milestone-4-execution`. Milestone 4
 - Red state: executed rules render red, failed rules render orange, and the Rules and Activity panels refresh every two seconds (`92a31a1`).
 - Bar REST URL fix: the `start` timestamp is URL-encoded, so gap fill and backfill work against Alpaca (`2c7998b`).
 - Real paper order: rule `r_0001` (NVDA, 5-minute average, $5) was resumed, the bot ran against the saved paper key, and the order filled: `36c34862-de51-4884-a90c-fc3ef5222de0`, 0.038203004 NVDA at $130.618. The rule is `executed` with `executed_at`, the pending file is empty, the state is paused, and Activity has `order sent` and `order filled` (`9ad256a` docs; rule written to the app data folder).
+- Asset rows: `/api/assets/rows` joins the shared quote, an Alpaca snapshot (delayed fallback, previous close) and the paper positions, and returns price, age, source, quantity, average buy, value, unrealized P/L and today's change per asset. The Assets tab shows them in a table with age, `quiet`, `no trades`, a stale row style, a delayed tag and a market banner, refreshed every three seconds. Rows expand to a lazy 30-minute candlestick preview from `/api/market/bars`.
+- Asset validation: adding a stock now checks Alpaca's tradable list when a key is saved (invalid symbols get 422 and are not saved); the format check still runs without a key. Crypto is format-checked only.
+- Stream detail now changes from `connecting` to `streaming N symbols` once the subscription is accepted.
 
 ## Verified
 
-- `python -m pytest -q`: 82 passed.
+- `python -m pytest -q`: 87 passed.
 - `python -m ruff check .`: pass.
 - `npm --prefix ui run lint`: pass.
 - `cargo test --manifest-path ui/src-tauri/Cargo.toml --lib`: 7 passed.
@@ -32,22 +35,28 @@ STOPPED at the end of milestone 4 on branch `milestone-4-execution`. Milestone 4
 - Real backend stream with the saved paper key: NVDA quote 130.95 at 0.6 s old, source `stream`; `/api/market/bars/NVDA` returned 5 one-minute bars after the URL fix.
 - Dry bot loop against the real backend (real quote and bars, fake broker): exactly one simulated order, rule red, Activity `waiting for data`, `order sent`, `order filled`.
 - Real paper order (2026-12-07 12:09 ET): one NVDA fill, 0.038203004 shares at $130.618 ($4.99), broker order ID `36c34862-de51-4884-a90c-fc3ef5222de0`; rule `r_0001` is red, pending orders empty, bot paused after the run.
+- Real `/api/assets/rows` with the saved paper key: NVDA at 131.07 (0.9 s old, `stream`), 1.038203004 shares, average 148.179, value $136.08, unrealized -$17.76, today -5.47%; ABDF returned `no trades`. An invalid symbol `ZZZZZZ` was rejected 422 by the live Alpaca check and not saved.
 
 ## Not verified
 
+- The Assets table and preview chart rendered inside the running Tauri window (the code compiles; no visual check).
+- Crypto: accepted by the format check but not validated against Alpaca and not carried by the stock stream.
+- Symbol priority and the "delayed" label beyond the 30-symbol Basic limit (the box has 2 symbols); the rows use a 3-second poll over the shared stream instead of a per-window push.
+- The candle-builder replay test (the builder lives in the UI; there is no JS test harness).
 - The Activity export download inside WebView2 (a blob download) and the History link across separate Tauri windows.
 - Daily-loss halting is driven by the backend account poll; the bot only honors the halted state it reads.
 - The BUY/SELL text labels and the re-arm Activity record/confirmation rules in the milestone-4 checklist.
 - Tray **Quit** clicked by hand; a real AI provider call; live mode.
-- Human review of `bot/execution.py`, `bot/loop.py`, `bot/broker.py`, `backend/market_data.py`, key handling, local API protection and the safety/trading-mode paths.
+- Human review of `bot/execution.py`, `bot/loop.py`, `bot/broker.py`, `backend/market_data.py`, `backend/assets_view.py`, key handling, local API protection and the safety/trading-mode paths.
 
 ## Next
 
-1. Milestone 5: asset box, Assets rows and preview charts, and the remaining live-data polish.
-2. Finish the milestone-4 checklist leftovers if they are still wanted: BUY/SELL labels, failed/Waiting/Running/Stopped states, and the re-arm record/confirmation.
+1. Paper-test gate (build.md section 6): run milestones 0-5 on paper for about a week, read Activity daily, test the kill switch, and review safety defaults before milestone 6.
+2. Finish checklist leftovers if wanted: M4 BUY/SELL labels and re-arm rules; M5 symbol priority, crypto validation/feed, and a UI candle-builder test.
 3. Keep live mode off.
 
-STOPPED at: end of milestone 4
-Done: executor, shared market data with backfill, Activity filters/export/history, bot loop and paper broker, red/orange rule state, one real paper NVDA order, docs and tests; 82 tests pass.
-Not verified: export download in WebView2, cross-window History, BUY/SELL labels and re-arm rules from the checklist, daily-loss halt without the UI, tray Quit by hand, real AI, live mode.
-Needs from me: read the bot safety code, then start milestone 5.
+STOPPED at: end of milestone 5 code
+Done: milestone 5 asset rows (live price, age, delayed fallback, positions, P/L, today's change), Alpaca tradable-list check for stocks, Assets table with banners and lazy preview charts, docs and tests; 87 tests pass.
+Not verified: rows/preview in the running Tauri UI, crypto validation and stream, symbol priority beyond 30, candle-builder test, export download in WebView2, cross-window History, M4 label/re-arm leftovers, daily-loss halt without the UI, tray Quit by hand, real AI, live mode.
+Needs from me: run the paper-test gate for about a week and read the safety-critical code before milestone 6.
+

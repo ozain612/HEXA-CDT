@@ -63,7 +63,7 @@ class AssetStore:
     def save(self) -> None:
         _atomic_write_json(self.path, {"assets": self.assets})
 
-    def add(self, symbol: str, asset_class: str = "stock") -> list[dict[str, str]]:
+    def validate(self, symbol: str, asset_class: str = "stock") -> str:
         symbol = symbol.strip().upper()
         if not SYMBOL_RE.match(symbol):
             raise ValueError("symbol must be 1-10 letters, numbers, dots or dashes")
@@ -71,6 +71,10 @@ class AssetStore:
             raise ValueError("asset_class must be stock or crypto")
         if any(item["symbol"] == symbol for item in self.assets):
             raise ValueError("asset is already in the asset box")
+        return symbol
+
+    def add(self, symbol: str, asset_class: str = "stock") -> list[dict[str, str]]:
+        symbol = self.validate(symbol, asset_class)
         self.assets.append({"symbol": symbol, "asset_class": asset_class})
         self.save()
         return self.assets

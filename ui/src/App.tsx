@@ -497,6 +497,21 @@ type ParseReply = {
 };
 
 type AssetRecord = { symbol: string; asset_class: string };
+type AssetRow = {
+  symbol: string;
+  asset_class: string;
+  price: number | null;
+  age_seconds: number | null;
+  source: string | null;
+  stale: boolean;
+  quantity: number | null;
+  avg_entry_price: number | null;
+  market_value: number | null;
+  unrealized_pl: number | null;
+  change_today: number | null;
+  change_pct: number | null;
+};
+type AssetMarket = { mode: string; detail: string; banner: string | null };
 type ProviderRecord = {
   id: string;
   name: string;
@@ -651,11 +666,86 @@ function CommandForm({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function PreviewChart({ symbol }: { symbol: string }) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!box.current) return;
+    const chart = createChart(box.current, {
+      autoSize: true,
+      layout: {
+        attributionLogo: false,
+        background: { color: "transparent" },
+        textColor: "#888",
+      },
+      grid: {
+        vertLines: { color: "rgba(128,128,128,0.15)" },
+        horzLines: { color: "rgba(128,128,128,0.15)" },
+      },
+      timeScale: { timeVisible: true },
+    });
+    const series = chart.addSeries(CandlestickSeries);
+    let alive = true;
+    void apiJson<{
+      bars: { start: string; open: number; high: number; low: number; close: number }[];
+    }>(`/api/market/bars/${encodeURIComponent(symbol)}?minutes=30`)
+      .then((data) => {
+        if (!alive) return;
+        series.setData(
+          data.bars
+            .filter((bar) => bar.start)
+            .map((bar) => ({
+              time: Math.floor(new Date(bar.start).getTime() / 1000) as UTCTimestamp,
+              open: bar.open,
+              high: bar.high,
+              low: bar.low,
+              close: bar.close,
+            })),
+        );
+        chart.timeScale().fitContent();
+      })
+      .catch((reason) => {
+        setError(reason instanceof Error ? reason.message : "bars failed");
+      });
+    return () => {
+      alive = false;
+      chart.remove();
+    };
+  }, [symbol]);
+
+  return (
+    <div className="asset-preview">
+      {error && <p className="error">{error}</p>}
+      <div
+        className="chart-box asset-preview-box"
+        ref={box}
+        aria-label={`${symbol} preview chart`}
+      />
+    </div>
+  );
+}
+
 function AssetsPanel() {
   const [assets, setAssets] = useState<AssetRecord[]>([]);
+  const [rows, setRows] = useState<AssetRow[]>([]);
+  const [market, setMarket] = useState<AssetMarket | null>(null);
   const [symbol, setSymbol] = useState("");
   const [assetClass, setAssetClass] = useState("stock");
+  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  const loadRows = async () => {
+    try {
+      const data = await apiJson<{ rows: AssetRow[]; market: AssetMarket }>(
+        "/api/assets/rows",
+      );
+      setRows(data.rows);
+      setMarket(data.market);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "asset rows failed");
+    }
+  };
 
   const load = async () => {
     try {
@@ -665,8 +755,12 @@ function AssetsPanel() {
       setError(reason instanceof Error ? reason.message : "asset load failed");
     }
   };
+
   useEffect(() => {
     void load();
+    void loadRows();
+    const timer = window.setInterval(() => void loadRows(), 3000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const add = async () => {
@@ -679,6 +773,7 @@ function AssetsPanel() {
       });
       setAssets(data.assets);
       setSymbol("");
+      await loadRows();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "add failed");
     }
@@ -691,10 +786,19 @@ function AssetsPanel() {
         { method: "DELETE" },
       );
       setAssets(data.assets);
+      if (open === item) setOpen(null);
+      await loadRows();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "remove failed");
     }
   };
+
+  const banner =
+    market && market.banner
+      ? market.banner
+      : market && market.mode !== "live" && market.mode !== "starting"
+        ? market.detail
+        : "";
 
   return (
     <div className="stack">
@@ -714,24 +818,107 @@ function AssetsPanel() {
         </button>
       </div>
       {error && <p className="error">{error}</p>}
+      {banner && <p className="banner">{banner}</p>}
       {assets.length === 0 ? (
         <p>Add an asset before saving a rule for it.</p>
       ) : (
-        <ul className="plain-list">
-          {assets.map((item) => (
-            <li key={item.symbol}>
-              <strong>{item.symbol}</strong> <span>{item.asset_class}</span>
-              <button type="button" onClick={() => void remove(item.symbol)}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
+        <table className="assets-table">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Price</th>
+              <th>Age</th>
+              <th>Qty</th>
+              <th>Avg buy</th>
+              <th>Value</th>
+              <th>Unrealized P/L</th>
+              <th>Today</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <AssetRowView
+                key={row.symbol}
+                row={row}
+                open={open === row.symbol}
+                onToggle={() => setOpen(open === row.symbol ? null : row.symbol)}
+                onRemove={() => void remove(row.symbol)}
+              />
+            ))}
+          </tbody>
+        </table>
       )}
       <DataSpikeChart />
     </div>
   );
 }
+
+function AssetRowView({
+  row,
+  open,
+  onToggle,
+  onRemove,
+}: {
+  row: AssetRow;
+  open: boolean;
+  onToggle: () => void;
+  onRemove: () => void;
+}) {
+  const age =
+    row.price === null || row.age_seconds === null
+      ? "no trades"
+      : row.age_seconds > 90
+        ? `quiet ${Math.round(row.age_seconds)}s`
+        : `${row.age_seconds.toFixed(1)}s`;
+  const plClass =
+    row.unrealized_pl === null ? "" : row.unrealized_pl >= 0 ? "pl-up" : "pl-down";
+  const todayClass =
+    row.change_today === null ? "" : row.change_today >= 0 ? "pl-up" : "pl-down";
+
+  return (
+    <>
+      <tr className={row.stale ? "asset-stale" : undefined}>
+        <td>
+          <strong>{row.symbol}</strong> <span className="muted">{row.asset_class}</span>
+        </td>
+        <td>{row.price === null ? "--" : row.price.toFixed(2)}</td>
+        <td>
+          {age}
+          {row.source === "delayed" && <span className="tag">delayed</span>}
+        </td>
+        <td>{row.quantity === null ? "--" : row.quantity.toString()}</td>
+        <td>{row.avg_entry_price === null ? "--" : row.avg_entry_price.toFixed(2)}</td>
+        <td>{row.market_value === null ? "--" : `$${row.market_value.toFixed(2)}`}</td>
+        <td className={plClass}>
+          {row.unrealized_pl === null ? "--" : `$${row.unrealized_pl.toFixed(2)}`}
+        </td>
+        <td className={todayClass}>
+          {row.change_today === null
+            ? "--"
+            : `${row.change_today >= 0 ? "+" : ""}${row.change_today.toFixed(2)}`}
+          {row.change_pct === null ? "" : ` (${row.change_pct.toFixed(2)}%)`}
+        </td>
+        <td>
+          <button type="button" onClick={onToggle}>
+            {open ? "Hide" : "Chart"}
+          </button>
+          <button type="button" onClick={onRemove}>
+            Remove
+          </button>
+        </td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={9}>
+            <PreviewChart symbol={row.symbol} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 
 function RulesPanel() {
   const { layout, actions, label } = useShell();
