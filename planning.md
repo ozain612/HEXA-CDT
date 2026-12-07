@@ -238,6 +238,8 @@ The **Settings** tab has a **Safety and trading mode** card.
   - the safety limits saved as above.
 - **After the switch to Live:** the PAPER / LIVE badge (section 11.2) changes to LIVE in a warning color, and the bot starts **Paused** after the switch and after every restart in live mode. Switching back to Paper needs no confirmation. Pasting a live key alone never enables live trading.
 - **Logged:** every change to these settings is written to the Activity log (section 11.4) with the old and new values.
+- **Account-poll failure:** if account data (cash/equity) is unavailable or older than 90 seconds, the bot blocks BUYS and never blocks SELLS. The rule shows "waiting: account data unavailable" and resumes by itself when fresh data returns. It does not set Halted. Daily-loss halting is unchanged when the poll works.
+- **Crypto:** removed from the asset box UI; the parser and the assets API reject crypto with "crypto is not supported yet". Crypto becomes a later milestone.
 
 ### 8.2 Bot controls and the kill switch
 
@@ -797,3 +799,8 @@ Tests: the facts and engine functions are unit tested like the rule engine (sect
 - **Later systems:** when to add macOS and Linux, and the minimum Windows version to support.
 - **Key storage:** whether to offer the system keychain (Windows Credential Manager, macOS Keychain, Linux's secret service) instead of the local settings file. On Windows the Credential Manager is built in, so it is the likely choice there. It may not exist on a headless Linux machine.
 - **Phase 2 and 3 charting:** how to add drawing tools on top of Lightweight Charts, which does not include them.
+
+**Resolved on 2026-12-07:**
+
+- **Account-poll failure:** if account data (cash/equity) is unavailable or older than 90 seconds, the bot blocks BUYS and never blocks SELLS. The rule shows "waiting: account data unavailable" and resumes by itself when fresh data returns. It does not set Halted. Daily-loss halting is unchanged when the poll works.
+- **Crypto:** removed from the asset box UI; the parser and the assets API reject crypto with "crypto is not supported yet". Crypto becomes a later milestone.

@@ -240,14 +240,14 @@ Spec references use `planning.md` section numbers.
 
 #### 5. Asset box and live data
 **Read:** 4, 10.1, 10.6, 11.3. **Level:** `full`.
-- [x] Asset box: symbol + asset class, validated against Alpaca's tradable list. Phase 1: stocks, ETFs, crypto. (Stocks/ETFs check `get_asset` when a key is saved; crypto is format-checked only.)
+- [x] Asset box: symbol + asset class, validated against Alpaca's tradable list. Phase 1: stocks and ETFs. (Stocks/ETFs check `get_asset` when a key is saved; crypto is removed to a later milestone.)
 - [x] Assets tab rows (price, quantity, average buy, value, unrealized P/L, today's change) and lazy preview charts.
 - [~] One shared WebSocket stream; backend pushes to every window over a local WebSocket (same token). (The upstream is one shared Alpaca stream; windows use SSE for the spike and a 3-second poll for the Assets rows. Transport is SSE, not a local WebSocket.)
 - [ ] Symbol priority: active rules, open positions, open charts, Assets rows. REST polling labeled "delayed" beyond the plan's symbol limit. (Not built; the 30-symbol Basic limit is not reached.)
 - [x] Data-age indicator; "no recent trades" for quiet stocks; stale banner when the stream is down.
 - [x] Reconnect with backoff; gap filled from REST bars.
 - [x] Bot's current price switches from polling to the shared stream.
-- [~] Tests: replayed trades through the candle builder; dropped connection filled without a hole. (Gap fill is tested; the candle builder is UI-only and has no test.)
+- [x] Tests: replayed trades through the candle builder (`ui/tests/candle.test.ts`); dropped connection filled without a hole.
 - **Done when:** rows update live, a stale or dropped stream shows its banner, and the stream falls back to REST bars without a gap. **Met 2026-12-07 (code):** rows refresh every three seconds from the shared stream with a delayed snapshot fallback; the Assets banner shows non-live modes and each row shows age/quiet/no trades; gap fill is tested.
 
 ---
@@ -265,6 +265,11 @@ Before milestone 6, run milestones 0 to 5 on **paper for about a week**.
 - [ ] Bugs found are fixed **with a test first**.
 
 Do not start the larger rule types on top of an unproven base.
+
+**Resolved before this gate (2026-12-07):**
+
+- **Account-poll failure:** if account data (cash/equity) is unavailable or older than 90 seconds, the bot blocks BUYS and never blocks SELLS. The rule shows "waiting: account data unavailable" and resumes by itself when fresh data returns. It does not set Halted. Daily-loss halting is unchanged when the poll works.
+- **Crypto:** removed from the asset box UI; the parser and the assets API reject crypto with "crypto is not supported yet". Crypto becomes a later milestone.
 
 ---
 

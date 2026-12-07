@@ -1,6 +1,6 @@
 ﻿# Current Stage
 
-STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Milestone 4 is merged into `main`. Milestone 5 rows, validation, live prices, age/source and preview charts are built and tested; the skipped checklist items are listed below. The paper-test gate before milestone 6 is next and needs about a week of running.
+STOPPED after the six paper-gate items and the two follow-up safety decisions on branch `gate-week` (not merged or pushed). `main` is at milestone 4. Milestone 5 rows, validation, live prices, age/source and preview charts are built and tested. The paper-test gate before milestone 6 is next and needs about a week of running; it has not started.
 
 ## Done
 
@@ -23,12 +23,21 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 - Asset validation: adding a stock now checks Alpaca's tradable list when a key is saved (invalid symbols get 422 and are not saved); the format check still runs without a key. Crypto is format-checked only.
 - Stream detail now changes from `connecting` to `streaming N symbols` once the subscription is accepted.
 - Re-arm safety: re-arming a BUY while the symbol is still held returns 409 with `needs_confirm`, records the re-arm in Activity with side and symbol, and only re-arms after the UI confirmation. The bot-status chip is green when running, grey when paused, red when halted.
+- Gate item 1: the release app was rebuilt and run; the Assets table scrolls horizontally in a narrow pane and the preview sits below the table, so TODAY, Chart and Remove stay reachable (`876198c`).
+- Gate item 2: the candle builder moved to `ui/src/candle.ts` and has five `node:test` cases with fixed trades (`91f4e9d`).
+- Gate item 3: a strict-xfail test records that symbol priority, the 30-symbol stream cap and per-symbol delayed overflow are not built (`a9c59ae`).
+- Gate item 4: `scripts/daily_summary.py` counts the day's orders, rejections, stale stops, reconnects, 406 banners, halts and restarts (numbers only, never event data); the backend logs 406 and reconnect events and the bot logs `bot started` (`c63987c`).
+- Gate item 5: tests pin the state-read path (corrupt state reads as paused, no order) and the account-poll path. When the poll failed the bot stayed running and could trade; the follow-up decision below fixes that (`9b358fa`, `777dff9`).
+- Gate item 6: the crypto asset-box question is written down, not decided (`d8fed3f`).
+- Account-poll fail-safe: the backend exposes `fresh`/`age_seconds`; the bot blocks BUYS (Activity `waiting: account data unavailable`, once per rule) when cash/equity is missing or older than 90 seconds, never blocks SELLS, and resumes when fresh data returns. It does not halt, and daily-loss halting is unchanged when the poll works (`777dff9`).
+- Crypto: removed from the asset box UI; the parser and the assets API reject it with "crypto is not supported yet"; it moves to a later milestone (`777dff9`).
 
 ## Verified
 
-- `python -m pytest -q`: 88 passed.
+- `python -m pytest -q`: 100 passed, 1 xfailed.
 - `python -m ruff check .`: pass.
 - `npm --prefix ui run lint`: pass.
+- `node --test tests/candle.test.ts`: 5 passed.
 - `cargo test --manifest-path ui/src-tauri/Cargo.toml --lib`: 7 passed.
 - `cargo build --release --manifest-path ui/src-tauri/Cargo.toml`: pass.
 - `scripts/gui-regression.ps1`: `PASS: Eject, Move to, and return on close`.
@@ -38,15 +47,16 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 - Real paper order (2026-12-07 12:09 ET): one NVDA fill, 0.038203004 shares at $130.618 ($4.99), broker order ID `36c34862-de51-4884-a90c-fc3ef5222de0`; rule `r_0001` is red, pending orders empty, bot paused after the run.
 - Real `/api/assets/rows` with the saved paper key: NVDA at 131.07 (0.9 s old, `stream`), 1.038203004 shares, average 148.179, value $136.08, unrealized -$17.76, today -5.47%; ABDF returned `no trades`. An invalid symbol `ZZZZZZ` was rejected 422 by the live Alpaca check and not saved.
 - Real re-arm check with the saved paper key: `POST /api/rules/r_0001/rearm` on the held NVDA rule returned 409 `needs_confirm` and did not re-arm.
+- Running release app (2026-12-07): the Assets tab showed NVDA around 130.04 and ABDF `no trades`; the 536 px pane scrolled to Chart; the preview chart expanded and collapsed; export wrote `activity.csv` (1790 B) and `activity.json` (3279 B) to Downloads.
+- `python scripts/daily_summary.py` on the real data folder (2026-12-07): orders sent 1, filled 1, rejections 0, stale stops 2, no keys printed.
+- Account gate: a failed poll leaves the bot running with `fresh` false and recovers on the next success; the bot blocks a BUY, logs one waiting entry, and buys after recovery; the gate returns false for a sell side. There is no sell execution yet.
 
 ## Not verified
 
-- The Assets table and preview chart rendered inside the running Tauri window (the code compiles; no visual check).
-- Crypto: accepted by the format check but not validated against Alpaca and not carried by the stock stream.
-- Symbol priority and the "delayed" label beyond the 30-symbol Basic limit (the box has 2 symbols); the rows use a 3-second poll over the shared stream instead of a per-window push.
-- The candle-builder replay test (the builder lives in the UI; there is no JS test harness).
-- The Activity export download inside WebView2 (a blob download) and the History link across separate Tauri windows.
-- Daily-loss halting is driven by the backend account poll; the bot only honors the halted state it reads.
+- The pixel-level look of the running window (the UI tree was checked; no screenshot review).
+- Symbol priority and the "delayed" label beyond the 30-symbol Basic limit (recorded as a strict-xfail test, not built); the rows use a 3-second poll over the shared stream instead of a per-window push.
+- The bot reading live account freshness from the real backend and Alpaca (unit-tested with fakes; no live bot run this time).
+- The History link across separate Tauri windows.
 - The SELL re-arm check ("Nothing held, nothing to arm") is deferred because the rule engine only accepts BUY until milestone 6; the amber Waiting rule chip has no rule state to bind to yet.
 - Tray **Quit** clicked by hand; a real AI provider call; live mode.
 - Human review of `bot/execution.py`, `bot/loop.py`, `bot/broker.py`, `backend/market_data.py`, `backend/assets_view.py`, key handling, local API protection and the safety/trading-mode paths.
@@ -54,15 +64,11 @@ STOPPED at the end of milestone 5 code on branch `milestone-5-data-assets`. Mile
 ## Next
 
 1. Paper-test gate (build.md section 6): run milestones 0-5 on paper for about a week, read Activity daily, test the kill switch, and review safety defaults before milestone 6.
-2. Finish checklist leftovers if wanted: M5 symbol priority, crypto validation/feed, a UI candle-builder test, and the SELL re-arm check once sells exist in milestone 6.
+2. Finish checklist leftovers if wanted: M5 symbol priority, the SELL re-arm check once sells exist in milestone 6, and crypto as a later milestone.
 3. Keep live mode off.
 
-## Open questions
-
-- **Crypto in the asset box.** Crypto is offered in the asset box, the parser accepts `asset_class: "crypto"`, and it is format-checked only: not validated against Alpaca and not carried by the stock stream. Should Crypto be removed from the asset box until validation and a stream exist, or stay with a clear "not validated" note? Not decided.
-
-STOPPED at: end of milestone 5 code
-Done: milestone 5 asset rows (live price, age, delayed fallback, positions, P/L, today's change), Alpaca tradable-list check for stocks, Assets table with banners and lazy preview charts, BUY re-arm confirmation with Activity record and bot-state colors, docs and tests; 88 tests pass.
-Not verified: rows/preview in the running Tauri UI, crypto validation and stream, symbol priority beyond 30, candle-builder test, export download in WebView2, cross-window History, SELL re-arm (no sell rules yet), amber Waiting chip, daily-loss halt without the UI, tray Quit by hand, real AI, live mode.
-Needs from me: run the paper-test gate for about a week and read the safety-critical code before milestone 6.
+STOPPED at: six paper-gate items plus the account-poll and crypto decisions on `gate-week` (not merged); the paper gate has not started
+Done: account-poll fail-safe (buys blocked without fresh data, sells never blocked, auto-resume, no halt) with failure/recovery tests; crypto removed from the UI, parser and assets API; Assets table scroll fix; candle builder with 5 tests; 30-symbol cap recorded as xfail; daily summary command plus 406/reconnect/bot-start events; 100 tests pass, 1 xfailed.
+Not verified: pixel-level UI look, symbol priority beyond 30, the bot reading live account freshness from Alpaca, cross-window History, SELL execution and re-arm (M6), amber Waiting chip, tray Quit by hand, real AI, live mode.
+Needs from me: read the safety-critical code and run the paper gate for about a week before milestone 6; rebuild the sidecar before the run.
 
