@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from backend.core import ActivityLog, SafetyLimits
 from backend.rules import Bar, Rule
 from backend.rules_store import RuleStore
 from bot.execution import BrokerOrder, Executor, PendingOrderStore
 from bot.loop import BotLoop
+from bot.main import _state
 
 NOW = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
 
@@ -128,6 +131,30 @@ def test_paused_bot_evaluates_nothing(tmp_path):
     result = loop.tick()
 
     assert result.evaluated == 0
+    assert broker.requests == []
+
+
+def test_unreadable_state_file_keeps_the_bot_paused(tmp_path):
+    (tmp_path / "state.json").write_text("not json", encoding="utf-8")
+    loop, _, _, broker = _setup(tmp_path, FakeMarket(), state="running")
+    loop.state = _state(tmp_path)
+
+    result = loop.tick()
+
+    assert _state(tmp_path)() == "paused"
+    assert result.evaluated == 0
+    assert broker.requests == []
+
+
+def test_state_read_error_stops_before_any_order(tmp_path):
+    loop, _, _, broker = _setup(tmp_path, FakeMarket())
+
+    def broken_state():
+        raise RuntimeError("state directory is gone")
+
+    loop.state = broken_state
+    with pytest.raises(RuntimeError):
+        loop.tick()
     assert broker.requests == []
 
 

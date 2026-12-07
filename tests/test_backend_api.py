@@ -260,6 +260,38 @@ def test_parser_tests_endpoint_runs_small_set(client):
     assert data["passed"] == 5
 
 
+@pytest.mark.xfail(
+    strict=True, reason="an account poll failure leaves the bot running and trading"
+)
+def test_account_poll_failure_stops_the_bot(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY", "key")
+    monkeypatch.setenv("ALPACA_API_SECRET", "secret")
+
+    class BrokenClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_account(self):
+            raise ConnectionError("alpaca is down")
+
+    monkeypatch.setattr("alpaca.trading.client.TradingClient", BrokenClient)
+
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        client.post("/api/control/resume")
+        payload = client.get("/api/state").json()
+
+    assert payload["account"]["equity"] is None
+    assert payload["account"]["detail"].startswith("account unavailable")
+    assert payload["bot"]["state"] == "halted"
+
+
 def test_saved_settings_key_wins_over_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ALPACA_API_KEY", "env-key")
     monkeypatch.setenv("ALPACA_API_SECRET", "env-secret")
