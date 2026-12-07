@@ -236,7 +236,7 @@ Spec references use `planning.md` section numbers.
 - [x] Bot reads current price by **REST polling** within the request cap until milestone 5. (Now the shared stream; moved into milestone 4.)
 - [x] Error handling: retry with the same client order ID; rejected orders become failed; reconciliation on restart before evaluating anything.
 - [x] Tests: crash between "order sent" and "status saved" never buys twice; max order size blocks a buy and never a sell.
-- **Done when:** a rule places a paper order once, shows red, and its history is visible in Activity. (Unit/integration test passes; the real paper run is pending.)
+- **Done when:** a rule places a paper order once, shows red, and its history is visible in Activity. **Met 2026-12-07:** NVDA `r_0001` filled once (0.038203004 shares at $130.618), the rule is red, and Activity has `order sent` / `order filled`.
 
 #### 5. Asset box and live data
 **Read:** 4, 10.1, 10.6, 11.3. **Level:** `full`.
