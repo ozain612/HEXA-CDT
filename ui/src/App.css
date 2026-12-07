@@ -539,6 +539,10 @@ textarea:focus {
   font-size: 12px;
 }
 
+.assets-scroll {
+  overflow-x: auto;
+}
+
 .assets-table {
   width: 100%;
   border-collapse: collapse;

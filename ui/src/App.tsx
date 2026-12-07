@@ -822,33 +822,36 @@ function AssetsPanel() {
       {assets.length === 0 ? (
         <p>Add an asset before saving a rule for it.</p>
       ) : (
-        <table className="assets-table">
-          <thead>
-            <tr>
-              <th>Symbol</th>
-              <th>Price</th>
-              <th>Age</th>
-              <th>Qty</th>
-              <th>Avg buy</th>
-              <th>Value</th>
-              <th>Unrealized P/L</th>
-              <th>Today</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <AssetRowView
-                key={row.symbol}
-                row={row}
-                open={open === row.symbol}
-                onToggle={() => setOpen(open === row.symbol ? null : row.symbol)}
-                onRemove={() => void remove(row.symbol)}
-              />
-            ))}
-          </tbody>
-        </table>
+        <div className="assets-scroll">
+          <table className="assets-table">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Price</th>
+                <th>Age</th>
+                <th>Qty</th>
+                <th>Avg buy</th>
+                <th>Value</th>
+                <th>Unrealized P/L</th>
+                <th>Today</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <AssetRowView
+                  key={row.symbol}
+                  row={row}
+                  open={open === row.symbol}
+                  onToggle={() => setOpen(open === row.symbol ? null : row.symbol)}
+                  onRemove={() => void remove(row.symbol)}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
+      {open && <PreviewChart symbol={open} />}
       <DataSpikeChart />
     </div>
   );
@@ -877,45 +880,36 @@ function AssetRowView({
     row.change_today === null ? "" : row.change_today >= 0 ? "pl-up" : "pl-down";
 
   return (
-    <>
-      <tr className={row.stale ? "asset-stale" : undefined}>
-        <td>
-          <strong>{row.symbol}</strong> <span className="muted">{row.asset_class}</span>
-        </td>
-        <td>{row.price === null ? "--" : row.price.toFixed(2)}</td>
-        <td>
-          {age}
-          {row.source === "delayed" && <span className="tag">delayed</span>}
-        </td>
-        <td>{row.quantity === null ? "--" : row.quantity.toString()}</td>
-        <td>{row.avg_entry_price === null ? "--" : row.avg_entry_price.toFixed(2)}</td>
-        <td>{row.market_value === null ? "--" : `$${row.market_value.toFixed(2)}`}</td>
-        <td className={plClass}>
-          {row.unrealized_pl === null ? "--" : `$${row.unrealized_pl.toFixed(2)}`}
-        </td>
-        <td className={todayClass}>
-          {row.change_today === null
-            ? "--"
-            : `${row.change_today >= 0 ? "+" : ""}${row.change_today.toFixed(2)}`}
-          {row.change_pct === null ? "" : ` (${row.change_pct.toFixed(2)}%)`}
-        </td>
-        <td>
-          <button type="button" onClick={onToggle}>
-            {open ? "Hide" : "Chart"}
-          </button>
-          <button type="button" onClick={onRemove}>
-            Remove
-          </button>
-        </td>
-      </tr>
-      {open && (
-        <tr>
-          <td colSpan={9}>
-            <PreviewChart symbol={row.symbol} />
-          </td>
-        </tr>
-      )}
-    </>
+    <tr className={row.stale ? "asset-stale" : undefined}>
+      <td>
+        <strong>{row.symbol}</strong> <span className="muted">{row.asset_class}</span>
+      </td>
+      <td>{row.price === null ? "--" : row.price.toFixed(2)}</td>
+      <td>
+        {age}
+        {row.source === "delayed" && <span className="tag">delayed</span>}
+      </td>
+      <td>{row.quantity === null ? "--" : row.quantity.toString()}</td>
+      <td>{row.avg_entry_price === null ? "--" : row.avg_entry_price.toFixed(2)}</td>
+      <td>{row.market_value === null ? "--" : `$${row.market_value.toFixed(2)}`}</td>
+      <td className={plClass}>
+        {row.unrealized_pl === null ? "--" : `$${row.unrealized_pl.toFixed(2)}`}
+      </td>
+      <td className={todayClass}>
+        {row.change_today === null
+          ? "--"
+          : `${row.change_today >= 0 ? "+" : ""}${row.change_today.toFixed(2)}`}
+        {row.change_pct === null ? "" : ` (${row.change_pct.toFixed(2)}%)`}
+      </td>
+      <td>
+        <button type="button" onClick={onToggle}>
+          {open ? "Hide" : "Chart"}
+        </button>
+        <button type="button" onClick={onRemove}>
+          Remove
+        </button>
+      </td>
+    </tr>
   );
 }
 
