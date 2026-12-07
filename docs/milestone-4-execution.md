@@ -1,8 +1,9 @@
 # Milestone 4 execution API
 
-This note fixes the order-placement boundary before milestone 4 code is written.
-It only covers one-shot buys and crash safety. The live stream, scan rules, sell
-rules and the Activity UI filters are still out of scope.
+**Status:** implemented in `bot/execution.py` (`f53f582`, hardened in `92a31a1`) and verified with a real paper NVDA fill on 2026-12-07. The live stream, Activity UI filters, and the asset box landed in milestones 4-5; scan rules and sell rules remain out of scope until later milestones.
+
+This note fixes the order-placement boundary that was used while milestone 4 code was written.
+It covers one-shot buys and crash safety.
 
 ## Boundary
 

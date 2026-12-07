@@ -18,4 +18,4 @@ Each sub window has **Move to**, **Eject** and **Close**. Eject, Move to, or dra
 
 Keyboard: `Ctrl+1` to `Ctrl+7` opens or focuses the menu entries, `Ctrl+K` focuses the Command box, and `Ctrl+W` closes the active sub window. Closing the main window hides it to the tray; **Open** in the tray restores the main and extra windows.
 
-The shell follows the OS light/dark preference and uses the system UI font stack. No lint script is configured yet.
+The shell follows the OS light/dark preference and uses the system UI font stack. `npm run lint` runs `tsc --noEmit`.

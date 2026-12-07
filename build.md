@@ -187,43 +187,43 @@ Spec references use `planning.md` section numbers.
 
 #### 1. Backend skeleton
 **Read:** 8.1, 8.2, 10.3, 11.2, 11.4. **Level:** `lite` for safety limits, bot state and the limiter; `full` for the rest.
-- [ ] FastAPI app, state store, settings file (git-ignored), optional `.env` override.
-- [ ] Key storage: stored by backend, masked on read, never returned.
-- [ ] Safety limits: max order size, max daily loss (placeholders $500 and 2%).
-- [ ] Bot state machine: Running / Paused / Halted, saved, survives restart. First run and live mode start Paused.
-- [ ] Kill switch behavior per 8.2 (cancel unfilled BUYs, keep protective sells, sell nothing, go Halted).
-- [ ] Activity log store (append-only; never logs keys, secrets or the token).
-- [ ] Account bar endpoint (Cash, Total equity, PAPER/LIVE badge).
-- [ ] One rate limiter in the backend (about 90% of the cap, 50% reserved for the bot). Plan setting: Basic / Algo Trader Plus / Custom.
-- [ ] Tests: pause/resume/halt, persistence across restart, limiter holds under the cap, kill switch never sells.
-- **Done when:** the bot can be paused, resumed and halted, the state survives a restart, and the limiter holds calls under the cap in a test.
+- [x] FastAPI app, state store, settings file (git-ignored), optional `.env` override.
+- [x] Key storage: stored by backend, masked on read, never returned.
+- [x] Safety limits: max order size, max daily loss (placeholders $500 and 2%).
+- [x] Bot state machine: Running / Paused / Halted, saved, survives restart. First run and live mode start Paused.
+- [~] Kill switch behavior per 8.2 (cancel unfilled BUYs, keep protective sells, sell nothing, go Halted). (Halt and the "never sells" test are built; cancelling an unfilled BUY at the broker is deferred with sells to a later milestone.)
+- [x] Activity log store (append-only; never logs keys, secrets or the token).
+- [x] Account bar endpoint (Cash, Total equity, PAPER/LIVE badge).
+- [x] One rate limiter in the backend (about 90% of the cap, 50% reserved for the bot). Plan setting: Basic / Algo Trader Plus / Custom.
+- [x] Tests: pause/resume/halt, persistence across restart, limiter holds under the cap, kill switch never sells.
+- **Done when:** the bot can be paused, resumed and halted, the state survives a restart, and the limiter holds calls under the cap in a test. **Met** (milestone 1, `c34f283`).
 
 ### Stage B: a working bot on paper
 
 #### 2. Rule engine, fake broker, replay mode
 **Read:** 5.1, 5.7, 5.8, 6, 7, 14. **Level:** `lite` (this is the core).
-- [ ] Rule engine as pure functions (window average, conditions, state changes).
-- [ ] Price definitions per 5.8: current price = latest trade, else last 1-minute bar close; window inside one session; at least 50% of expected bars, else "not enough data".
-- [ ] Fake broker with the same interface as the real one.
-- [ ] Replay mode: historical bars, simulated clock, fake broker.
-- [ ] One single-asset trigger rule written by hand as JSON (no AI yet).
-- [ ] Ownership tracking per rule ID. Sell cap to available quantity.
-- [ ] Unique client order ID per order; status saved immediately.
-- [ ] Tests: fixed-bar examples, not enough data, window crossing a session boundary, **no bar from the future is ever used**.
-- **Done when:** a replay gives the expected trades on a fixed example, and no rule ever uses a bar from its own future.
+- [x] Rule engine as pure functions (window average, conditions, state changes).
+- [x] Price definitions per 5.8: current price = latest trade, else last 1-minute bar close; window inside one session; at least 50% of expected bars, else "not enough data".
+- [x] Fake broker with the same interface as the real one.
+- [x] Replay mode: historical bars, simulated clock, fake broker.
+- [x] One single-asset trigger rule written by hand as JSON (no AI yet).
+- [~] Ownership tracking per rule ID. Sell cap to available quantity. (Buy-only until sells arrive in milestone 6; the cap has no sell path to test yet.)
+- [x] Unique client order ID per order; status saved immediately. (Delivered in milestone 4.)
+- [x] Tests: fixed-bar examples, not enough data, window crossing a session boundary, **no bar from the future is ever used**.
+- **Done when:** a replay gives the expected trades on a fixed example, and no rule ever uses a bar from its own future. **Met** (milestone 2, `1c07bf7`).
 
 #### 3. Parser and confirmation pipeline
 **Read:** 2, 3, 8, 10.2, 10.4, 11, 11.1, 14. **Level:** `full`; `lite` for the schema validator and the live-mode opt-in.
-- [ ] Parser interface: sentence in, validated rule out. Strict schema validation; AI output never trusted.
-- [ ] Provider settings: OpenRouter and Groq presets, Custom (base URL + key), Load models, Test button (strict schema / JSON mode / prompt only), `parsed_by` stored on each rule.
-- [ ] Parser rules: ask when a required field is missing (never guess an amount), ignore opinion sentences, ask on ambiguous "balance" / "account value", show ambiguous wording as an interpretation.
-- [ ] Two rule files: Rules (Raw) JSON for the bot, Rules text for the user. Unique IDs in both; delete by ID.
-- [ ] Rules (Raw) written all-or-nothing (temp file, then swap; short retry on Windows).
-- [ ] Sub windows: Rules, Rules (Raw), Settings (connections list, model menu, test buttons); pinned Command box with the confirmation step.
-- [ ] Safety and trading mode card with the live opt-in.
-- [ ] Golden test file: every example in the plan plus the bad cases (missing amount, opinion, ambiguous balance, asset not in box). AI mocked in CI. Mock OpenAI-style server for the model list and mode fallbacks.
-- [ ] "each time" parses as continuous, "one position at a time" parses as `max_open_positions: 1`.
-- **Done when:** a sentence becomes a confirmed, saved rule; the golden test set parses as expected; "each time" and "one position at a time" parse as decided in 5.5; live mode cannot be switched on without the saved key, the typed word and the saved limits.
+- [x] Parser interface: sentence in, validated rule out. Strict schema validation; AI output never trusted.
+- [x] Provider settings: OpenRouter and Groq presets, Custom (base URL + key), Load models, Test button (strict schema / JSON mode / prompt only), `parsed_by` stored on each rule.
+- [x] Parser rules: ask when a required field is missing (never guess an amount), ignore opinion sentences, ask on ambiguous "balance" / "account value", show ambiguous wording as an interpretation.
+- [x] Two rule files: Rules (Raw) JSON for the bot, Rules text for the user. Unique IDs in both; delete by ID.
+- [x] Rules (Raw) written all-or-nothing (temp file, then swap; short retry on Windows).
+- [x] Sub windows: Rules, Rules (Raw), Settings (connections list, model menu, test buttons); pinned Command box with the confirmation step.
+- [x] Safety and trading mode card with the live opt-in.
+- [x] Golden test file: every example in the plan plus the bad cases (missing amount, opinion, ambiguous balance, asset not in box). AI mocked in CI. Mock OpenAI-style server for the model list and mode fallbacks.
+- [x] "each time" parses as continuous, "one position at a time" parses as `max_open_positions: 1`.
+- **Done when:** a sentence becomes a confirmed, saved rule; the golden test set parses as expected; "each time" and "one position at a time" parse as decided in 5.5; live mode cannot be switched on without the saved key, the typed word and the saved limits. **Met** (milestone 3, `63a0fee`, docs `80d6687`; golden set is 21 cases).
 
 > Run `/ponytail-audit` here (section 1.6).
 
