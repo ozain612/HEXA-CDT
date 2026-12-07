@@ -568,11 +568,11 @@ Each milestone is one branch, built with Claude Code (section 9.1). A milestone 
 - Done when: a sentence becomes a confirmed, saved rule; the golden test set parses as expected; "each time" and "one position at a time" parse as decided in section 5.5; live mode cannot be switched on without the saved key, the typed word and the saved limits.
 
 **4. One-shot execution.**
-- Builds: the red state, re-arm, delete and edit, and the Activity tab (section 11.4). The bot reads its current price (the latest trade, section 5.8) from the shared live stream (delivered early in milestone 4).
+- Builds: the red state, re-arm, delete and edit, and the Activity tab (section 11.4). The bot reads its current price (the latest trade, section 5.8) from the shared live stream; the switch from REST polling to the stream happens here, in milestone 4.
 - Done when: a rule places a paper order once, shows red, and its history is visible in Activity.
 
 **5. Asset box and live data.**
-- Builds: the asset box, the Assets tab with rows and preview charts, and the live data stream with the data-age indicator (section 10.6). The bot's current price switches from REST polling to the shared stream.
+- Builds: the asset box, the Assets tab with rows and preview charts, and the live data stream with the data-age indicator (section 10.6).
 - Done when: rows update live, a stale or dropped stream shows its banner, and the stream falls back to REST bars without a gap.
 
 **Paper-test gate.** Before milestone 6, run milestones 0 to 5 on paper for about a week. Fix what the Activity log shows. Do not start the larger rule types on top of an unproven base.

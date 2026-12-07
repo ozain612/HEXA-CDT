@@ -1,6 +1,6 @@
 # Current Stage
 
-STOPPED after the six paper-gate items and the two follow-up safety decisions, merged into `main` (not pushed). Milestone 4 is merged, and milestone 5 rows, validation, live prices, age/source and preview charts are built and tested. The paper-test gate before milestone 6 is next and needs about a week of running; it has not started.
+STOPPED after the paper-gate prep on branch `paper-gate-prep` (not pushed): the gate checker, the reconcile safety fix, the crash test and the gate runbook are in. Milestone 4 is merged, and milestone 5 rows, validation, live prices, age/source and preview charts are built and tested. The paper-test gate itself (about a week of running) has not started.
 
 ## Done
 
@@ -31,10 +31,15 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions, m
 - Gate item 6: the crypto asset-box question is written down, not decided (`d8fed3f`).
 - Account-poll fail-safe: the backend exposes `fresh`/`age_seconds`; the bot blocks BUYS (Activity `waiting: account data unavailable`, once per rule) when cash/equity is missing or older than 90 seconds, never blocks SELLS, and resumes when fresh data returns. It does not halt, and daily-loss halting is unchanged when the poll works (`777dff9`).
 - Crypto: removed from the asset box UI; the parser and the assets API reject it with "crypto is not supported yet"; it moves to a later milestone (`777dff9`).
+- Paper-gate checker: `scripts/gate_check.py` checks seven invariants over the Activity log, pending orders, rules and settings (one order per once rule, every send settled, no order while paused/halted, no order on stale data, no buy over the max, no key-like string in logs, retries reuse the client order ID). It prints counts, rule IDs and file names only; exit 0/1/2; 16 tests.
+- Reconcile safety fix: `reconcile()` no longer re-sends an order the broker never got (`_settle(resubmit=False)`); only `execute()` resubmits a pending order, with the same client order ID. Every `order sent` now records `age_seconds`, and `bot started` records the state.
+- Crash test: `scripts/crash_test.py` hard-kills a fake-broker bot at ten offsets (before the send to after the fill), restarts it, and requires exactly one broker order, one client order ID, the rule executed and no pending order.
+- Gate runbook: `docs/paper-gate.md` (start the bot with the app's port and token, daily checks, crash test, pass criteria) and `docs/paper-gate-log.md` (one row per trading day).
+- Doc sync in the Downloads copies (not in this repo): `todo.md` uses plan 16.7 for M7, holds 7b/14b until plan 5.9 exists, puts the background-job machinery in M12 and reuses it in M13, adds milestone 17 (crypto), and ticks the carried-over layout/lint/launcher items; `ui.md` marks the cylinder 5.9 note as on hold. `planning.md` section 15 moves the stream switch to milestone 4.
 
 ## Verified
 
-- `python -m pytest -q`: 101 passed, 1 xfailed.
+- `python -m pytest -q`: 120 passed, 1 xfailed.
 - `python -m ruff check .`: pass.
 - `npm --prefix ui run lint`: pass.
 - `node --test tests/candle.test.ts`: 5 passed.
@@ -52,6 +57,8 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions, m
 - `python scripts/daily_summary.py` (2026-12-08): every count 0 (the app was opened after midnight and the bot was not run).
 - Release rebuild (2026-12-08): the release app started the bundled `backend-spike.exe` from `ui/src-tauri/target/release`, and the saved paper key was used: Cash $99,846.15, Equity $99,980.89, PAPER, Paused, connected.
 - Account gate: a failed poll leaves the bot running with `fresh` false and recovers on the next success; the bot blocks a BUY, logs one waiting entry, and buys after recovery; the gate returns false for a sell side. There is no sell execution yet.
+- `python scripts/gate_check.py` on the real data folder (2026-12-08): 6/7, only "no order on stale data" fails because the 2026-12-07 order predates the `age_seconds` field; `--since 2026-12-08` gives 7/7 PASS.
+- `python scripts/crash_test.py`: 10/10 PASS (phases before send, before fill and after fill); every run leaves one broker order, one client order ID, the rule executed and no pending order.
 
 ## Not verified
 
@@ -61,16 +68,18 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions, m
 - The History link across separate Tauri windows.
 - The SELL re-arm check ("Nothing held, nothing to arm") is deferred because the rule engine only accepts BUY until milestone 6; the amber Waiting rule chip has no rule state to bind to yet.
 - Tray **Quit** clicked by hand; a real AI provider call; live mode.
-- Human review of `bot/execution.py`, `bot/loop.py`, `bot/broker.py`, `backend/market_data.py`, `backend/assets_view.py`, key handling, local API protection and the safety/trading-mode paths.
+- Human review of `bot/execution.py`, `bot/loop.py`, `bot/broker.py`, `backend/market_data.py`, `backend/assets_view.py`, key handling, local API protection and the safety/trading-mode paths. This now includes the `_settle(resubmit=...)` change and the `age_seconds` / `bot started` state fields.
+- The fixed bot against the real broker after the reconcile change (the crash test uses a fake broker; the real paper key path was last run before this fix).
+- The paper gate itself (about a week of running); the checker and runbook are ready but no gate day is logged yet.
 
 ## Next
 
-1. Paper-test gate (build.md section 6): run milestones 0-5 on paper for about a week, read Activity daily, test the kill switch, and review safety defaults before milestone 6.
-2. Finish checklist leftovers if wanted: M5 symbol priority, the SELL re-arm check once sells exist in milestone 6, and crypto as a later milestone.
-3. Keep live mode off.
+1. Run the paper gate per `docs/paper-gate.md`: five trading days, a check before each row in `docs/paper-gate-log.md`, and the crash test at the start and after any bot change.
+2. Have a human read the safety-critical diff (`bot/execution.py`, `bot/loop.py`, `bot/main.py`) before trusting the gate.
+3. After the gate passes: milestone 6. Keep live mode off until then.
 
-STOPPED at: six paper-gate items plus the account-poll and crypto decisions, merged into `main` (not pushed); the paper gate has not started
-Done: account-poll fail-safe (buys blocked without fresh data, sells never blocked, auto-resume, no halt) with failure/recovery tests; crypto removed from the UI, parser and assets API; Assets table scroll fix; candle builder with 5 tests; 30-symbol cap recorded as xfail; daily summary command plus 406/reconnect/bot-start events; release app rebuilt and confirmed on the bundled backend and saved paper key; 101 tests pass, 1 xfailed.
-Not verified: pixel-level UI look, symbol priority beyond 30, the bot reading live account freshness from Alpaca, cross-window History, SELL execution and re-arm (M6), amber Waiting chip, tray Quit by hand, real AI, live mode.
-Needs from me: read the safety-critical code and run the paper gate for about a week before milestone 6.
+STOPPED at: paper-gate prep on `paper-gate-prep` (not pushed) — checker, reconcile fix, crash test and runbook are in; the gate itself has not started
+Done: `scripts/gate_check.py` (7 invariants, 16 tests); reconcile never re-sends and every send records the quote age; `bot started` records the state; `scripts/crash_test.py` (10/10 hard-kill runs); `docs/paper-gate.md` and `docs/paper-gate-log.md`; `planning.md` section 15 sync and the Downloads `todo.md`/`ui.md` sync; 120 tests pass, 1 xfailed; ruff, UI lint and 5 candle tests pass.
+Not verified: the fixed bot against the real broker; the paper gate week; pixel-level UI look, symbol priority beyond 30, the bot reading live account freshness from Alpaca, cross-window History, SELL execution and re-arm (M6), amber Waiting chip, tray Quit by hand, real AI, live mode.
+Needs from me: read the safety-critical diff, then run the gate for about a week before milestone 6.
 
