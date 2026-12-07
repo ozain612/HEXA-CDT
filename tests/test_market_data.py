@@ -196,3 +196,22 @@ def test_backfill_failure_cools_down():
     clock.value += 31
     assert market.backfill("SPY") == []
     assert calls == ["SPY", "SPY"]
+
+def test_rest_bars_encodes_the_start_timestamp():
+    from unittest.mock import patch
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b'{"bars": []}'
+
+    with patch("backend.market_data.urllib.request.urlopen", return_value=Response()) as opener:
+        MarketData._rest_bars_rest("NVDA", 0)
+
+    url = opener.call_args.args[0].full_url
+    assert "%2B00%3A00" in url

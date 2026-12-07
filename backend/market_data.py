@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -363,7 +364,7 @@ class MarketData:
         start = datetime.fromtimestamp(start_ms / 1000, UTC).isoformat()
         request = urllib.request.Request(
             "https://data.alpaca.markets/v2/stocks/"
-            f"{symbol}/bars?timeframe=1Min&start={start}&feed=iex&limit=1000",
+            f"{symbol}/bars?timeframe=1Min&start={urllib.parse.quote(start)}&feed=iex&limit=1000",
             headers=_headers(),
         )
         with urllib.request.urlopen(request, timeout=10) as response:
