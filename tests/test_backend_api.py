@@ -1,5 +1,6 @@
 ﻿import json
 import os
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -260,21 +261,22 @@ def test_parser_tests_endpoint_runs_small_set(client):
     assert data["passed"] == 5
 
 
-@pytest.mark.xfail(
-    strict=True, reason="an account poll failure leaves the bot running and trading"
-)
-def test_account_poll_failure_stops_the_bot(tmp_path, monkeypatch):
+def test_account_poll_failure_marks_data_unfresh_and_recovers(tmp_path, monkeypatch):
     monkeypatch.setenv("ALPACA_API_KEY", "key")
     monkeypatch.setenv("ALPACA_API_SECRET", "secret")
+    monkeypatch.setattr("backend.main.ACCOUNT_CACHE_SECONDS", 0)
+    broken = {"value": True}
 
-    class BrokenClient:
+    class Client:
         def __init__(self, *args, **kwargs):
             pass
 
         def get_account(self):
-            raise ConnectionError("alpaca is down")
+            if broken["value"]:
+                raise ConnectionError("alpaca is down")
+            return SimpleNamespace(cash="1000", equity="1000", account_number="A")
 
-    monkeypatch.setattr("alpaca.trading.client.TradingClient", BrokenClient)
+    monkeypatch.setattr("alpaca.trading.client.TradingClient", Client)
 
     app = create_app(
         token=TOKEN,
@@ -285,11 +287,20 @@ def test_account_poll_failure_stops_the_bot(tmp_path, monkeypatch):
     with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
         client.headers.update({"X-TDPRT-Token": TOKEN})
         client.post("/api/control/resume")
-        payload = client.get("/api/state").json()
+        failed = client.get("/api/state").json()
 
-    assert payload["account"]["equity"] is None
-    assert payload["account"]["detail"].startswith("account unavailable")
-    assert payload["bot"]["state"] == "halted"
+        broken["value"] = False
+        recovered = client.get("/api/state").json()
+
+    assert failed["account"]["fresh"] is False
+    assert failed["account"]["equity"] is None
+    assert failed["account"]["detail"].startswith("account unavailable")
+    assert failed["bot"]["state"] == "running"
+
+    assert recovered["account"]["fresh"] is True
+    assert recovered["account"]["equity"] == 1000.0
+    assert recovered["account"]["age_seconds"] == 0.0
+    assert recovered["bot"]["state"] == "running"
 
 
 def test_saved_settings_key_wins_over_env(tmp_path, monkeypatch):
@@ -454,6 +465,27 @@ def test_add_asset_checks_the_tradable_list(tmp_path, monkeypatch):
 
     assert response.status_code == 422
     assert "not tradable" in response.json()["error"]
+    assert assets == []
+
+
+def test_crypto_asset_is_rejected(tmp_path, monkeypatch):
+    for name in ("ALPACA_API_KEY", "ALPACA_API_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        response = client.post(
+            "/api/assets", json={"symbol": "BTCUSD", "asset_class": "crypto"}
+        )
+        assets = client.get("/api/assets").json()["assets"]
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "crypto is not supported yet"
     assert assets == []
 
 

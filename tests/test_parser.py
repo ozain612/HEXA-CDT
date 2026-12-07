@@ -72,3 +72,34 @@ def test_schema_accepts_continuous_and_position_limit():
     assert rule.max_open_positions == 1
     assert rule.exit is not None
     assert rule.exit.minutes == 30
+
+
+def test_crypto_is_rejected():
+    assets = [{"symbol": "BTCUSD", "asset_class": "crypto"}]
+    reply = {
+        "status": "ok",
+        "rule": {
+            "type": "trigger",
+            "mode": "once",
+            "symbol": "BTCUSD",
+            "asset_class": "crypto",
+            "condition": {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "notional_usd": 100},
+        },
+    }
+
+    result = parse_sentence(
+        "Buy $100 of BTCUSD when it is 1% above its 5-minute average.",
+        PROVIDER,
+        assets,
+        caller=lambda messages, response_format: json.dumps(reply),
+    )
+
+    assert result.status == "error"
+    assert result.message == "crypto is not supported yet"
+    assert result.rule is None

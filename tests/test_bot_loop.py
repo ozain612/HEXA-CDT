@@ -7,7 +7,7 @@ from backend.core import ActivityLog, SafetyLimits
 from backend.rules import Bar, Rule
 from backend.rules_store import RuleStore
 from bot.execution import BrokerOrder, Executor, PendingOrderStore
-from bot.loop import BotLoop
+from bot.loop import BotLoop, account_blocks
 from bot.main import _state
 
 NOW = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
@@ -79,7 +79,9 @@ class FakeBroker:
         return self.known.get(client_order_id)
 
 
-def _setup(tmp_path, market, *, rule=None, limits=None, state="running", broker=None):
+def _setup(
+    tmp_path, market, *, rule=None, limits=None, state="running", broker=None, account=None
+):
     rule = rule or _rule()
     rules = RuleStore(tmp_path / "rules.json")
     rules.save([rule.to_json()])
@@ -95,6 +97,7 @@ def _setup(tmp_path, market, *, rule=None, limits=None, state="running", broker=
         activity,
         state=lambda: state,
         limits=lambda: limits or SafetyLimits(),
+        account=account or (lambda: True),
         clock=lambda: NOW,
     )
     return loop, rules, activity, broker
@@ -169,3 +172,43 @@ def test_max_order_size_marks_failed_without_submitting(tmp_path):
     assert rules.load()[0]["status"] == "failed"
     reasons = [item["data"].get("reason") for item in activity.read()]
     assert "above the maximum order size" in reasons
+
+
+def test_missing_account_data_blocks_a_buy_and_logs_waiting_once(tmp_path):
+    loop, rules, activity, broker = _setup(
+        tmp_path, FakeMarket(), account=lambda: False
+    )
+
+    first = loop.tick()
+    second = loop.tick()
+
+    assert first.evaluated == 1
+    assert broker.requests == []
+    assert rules.load()[0]["status"] == "active"
+    assert first.waiting is True
+    assert second.waiting is True
+    waiting = [item for item in activity.read() if item["kind"] == "waiting"]
+    assert [item["message"] for item in waiting] == ["account data unavailable"]
+
+
+def test_account_data_recovery_lets_the_buy_go_through(tmp_path):
+    ready = {"value": False}
+    loop, rules, activity, broker = _setup(
+        tmp_path, FakeMarket(), account=lambda: ready["value"]
+    )
+
+    loop.tick()
+    assert broker.requests == []
+
+    ready["value"] = True
+    loop.tick()
+
+    assert len(broker.requests) == 1
+    assert rules.load()[0]["status"] == "executed"
+
+
+def test_account_data_never_blocks_a_sell():
+    assert account_blocks("sell", False) is False
+    assert account_blocks("sell", True) is False
+    assert account_blocks("buy", False) is True
+    assert account_blocks("buy", True) is False

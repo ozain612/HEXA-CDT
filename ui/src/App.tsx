@@ -801,7 +801,6 @@ function AssetsPanel() {
         />
         <select value={assetClass} onChange={(event) => setAssetClass(event.target.value)}>
           <option value="stock">Stock</option>
-          <option value="crypto">Crypto</option>
         </select>
         <button type="button" disabled={!symbol.trim()} onClick={() => void add()}>
           Add asset

@@ -48,6 +48,14 @@ class BackendMarket:
         rows = data.get("bars", []) if isinstance(data, dict) else []
         return bars_from_rows(symbol, rows)
 
+    def account_ready(self) -> bool:
+        try:
+            data = self._get("/api/state")
+        except Exception:  # noqa: BLE001 - a missing account is treated as unavailable
+            return False
+        account = data.get("account") if isinstance(data, dict) else None
+        return isinstance(account, dict) and account.get("fresh") is True
+
 
 def _state(data_dir: Path):
     def read() -> str:
@@ -109,6 +117,7 @@ def main() -> int:
         activity,
         state=_state(data_dir),
         limits=_limits(data_dir),
+        account=market.account_ready,
         clock=lambda: datetime.now(UTC),
     )
 

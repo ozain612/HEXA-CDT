@@ -54,7 +54,7 @@ class AssetStore:
             asset_class = str(item.get("asset_class", "stock"))
             if not SYMBOL_RE.match(symbol) or symbol in seen:
                 continue
-            if asset_class not in {"stock", "crypto"}:
+            if asset_class != "stock":
                 continue
             seen.add(symbol)
             result.append({"symbol": symbol, "asset_class": asset_class})
@@ -67,8 +67,10 @@ class AssetStore:
         symbol = symbol.strip().upper()
         if not SYMBOL_RE.match(symbol):
             raise ValueError("symbol must be 1-10 letters, numbers, dots or dashes")
-        if asset_class not in {"stock", "crypto"}:
-            raise ValueError("asset_class must be stock or crypto")
+        if asset_class == "crypto":
+            raise ValueError("crypto is not supported yet")
+        if asset_class != "stock":
+            raise ValueError("asset_class must be stock")
         if any(item["symbol"] == symbol for item in self.assets):
             raise ValueError("asset is already in the asset box")
         return symbol

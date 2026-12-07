@@ -246,6 +246,8 @@ def parse_sentence(
     rule_data = data.get("rule")
     if not isinstance(rule_data, dict):
         return _error("The AI reply had no rule. Nothing was saved.")
+    if rule_data.get("asset_class", "stock") == "crypto":
+        return _error("crypto is not supported yet")
     symbol = str(rule_data.get("symbol", "")).strip().upper()
     if not symbol:
         return _clarify("Which asset should the rule use? Nothing was saved.")

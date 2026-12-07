@@ -50,6 +50,9 @@ from backend.rules import Rule
 from backend.rules_store import AssetStore, RuleStore
 from backend.spike_server import ALLOWED_ORIGINS, Feed, alpaca_config, load_env, now_ms
 
+ACCOUNT_STALE_SECONDS = 90
+ACCOUNT_CACHE_SECONDS = 5
+
 
 class SettingsUpdate(BaseModel):
     plan: str | None = None
@@ -124,9 +127,6 @@ def _iso_to_ms(value: str) -> int:
 def _verify_asset_alpaca(symbol: str, asset_class: str) -> None:
     config = alpaca_config()
     if not (config["has_key"] and config["has_secret"]):
-        return
-    if asset_class != "stock":
-        # shortcut: crypto is format-checked only until the crypto stream lands
         return
     try:
         from alpaca.trading.client import TradingClient
@@ -290,7 +290,22 @@ def create_app(
         snapshot_cache.update({"at": now, "key": key, "value": result})
         return result
 
-    account_cache: dict[str, Any] = {"at": 0.0, "value": None}
+    account_cache: dict[str, Any] = {
+        "at": 0.0,
+        "value": None,
+        "ok": False,
+        "last_ok": None,
+    }
+
+    def _with_freshness(value: dict[str, Any], now: float) -> dict[str, Any]:
+        last_ok = account_cache["last_ok"]
+        age = None if last_ok is None else now - last_ok
+        result = dict(value)
+        result["fresh"] = bool(
+            account_cache["ok"] and age is not None and age <= ACCOUNT_STALE_SECONDS
+        )
+        result["age_seconds"] = None if age is None else round(age, 1)
+        return result
 
     def account_status() -> dict[str, Any]:
         config = alpaca_config()
@@ -302,11 +317,16 @@ def create_app(
                 "equity": None,
                 "connected": False,
                 "detail": "no paper key saved",
+                "fresh": False,
+                "age_seconds": None,
             }
 
         now = time.monotonic()
-        if account_cache["value"] is not None and now - account_cache["at"] < 5:
-            return account_cache["value"]
+        if (
+            account_cache["value"] is not None
+            and now - account_cache["at"] < ACCOUNT_CACHE_SECONDS
+        ):
+            return _with_freshness(account_cache["value"], now)
 
         try:
             from alpaca.trading.client import TradingClient
@@ -323,6 +343,8 @@ def create_app(
             app.state.state_store.record_equity(equity, str(account.account_number))
             if before != BotState.HALTED and app.state.state_store.state == BotState.HALTED:
                 activity.append("safety", "daily loss limit hit", {"equity": equity})
+            account_cache["ok"] = True
+            account_cache["last_ok"] = time.monotonic()
             result = {
                 "mode": app.state.settings.trading_mode,
                 "cash": cash,
@@ -331,6 +353,7 @@ def create_app(
                 "detail": "paper account" if config["paper"] else "live account",
             }
         except Exception as error:
+            account_cache["ok"] = False
             result = {
                 "mode": app.state.settings.trading_mode,
                 "cash": None,
@@ -339,6 +362,8 @@ def create_app(
                 "detail": f"account unavailable: {type(error).__name__}",
             }
 
+        now = time.monotonic()
+        result = _with_freshness(result, now)
         account_cache["at"] = now
         account_cache["value"] = result
         return result

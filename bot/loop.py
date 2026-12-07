@@ -56,6 +56,10 @@ class TickResult:
     waiting: bool = False
 
 
+def account_blocks(side: str, account_ready: bool) -> bool:
+    return side.lower() == "buy" and not account_ready
+
+
 class BotLoop:
     def __init__(
         self,
@@ -66,6 +70,7 @@ class BotLoop:
         *,
         state: Callable[[], str] = lambda: "paused",
         limits: Callable[[], SafetyLimits] = SafetyLimits,
+        account: Callable[[], bool] = lambda: False,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         poll_seconds: float = DEFAULT_POLL_SECONDS,
         sleep: Callable[[float], None] = time.sleep,
@@ -76,10 +81,12 @@ class BotLoop:
         self.activity = activity
         self.state = state
         self.limits = limits
+        self.account = account
         self.clock = clock
         self.poll_seconds = poll_seconds
         self.sleep = sleep
         self._waiting: set[str] = set()
+        self._account_waiting: set[str] = set()
 
     def reconcile(self) -> list[ExecutionResult]:
         return self.executor.reconcile()
@@ -124,7 +131,20 @@ class BotLoop:
             bars = self.market.bars(rule.symbol, rule.condition.window_minutes)
             decision = evaluate_rule(rule, bars, now, Decimal(str(price)))
             if not decision.signal:
+                self._account_waiting.discard(rule.id)
                 continue
+
+            if account_blocks(rule.action.side, self.account()):
+                result.waiting = True
+                if rule.id not in self._account_waiting:
+                    self._account_waiting.add(rule.id)
+                    self.activity.append(
+                        "waiting",
+                        "account data unavailable",
+                        {"rule_id": rule.id, "symbol": rule.symbol},
+                    )
+                continue
+            self._account_waiting.discard(rule.id)
 
             allowed, reason = evaluate_order("buy", rule.action.notional_usd, limits)
             if not allowed:
