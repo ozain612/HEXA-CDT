@@ -1,6 +1,6 @@
 ﻿# Current Stage
 
-STOPPED after the six paper-gate items and the two follow-up safety decisions on branch `gate-week` (not merged or pushed). `main` is at milestone 4. Milestone 5 rows, validation, live prices, age/source and preview charts are built and tested. The paper-test gate before milestone 6 is next and needs about a week of running; it has not started.
+STOPPED after the six paper-gate items and the two follow-up safety decisions, merged into `main` (not pushed). Milestone 4 is merged, and milestone 5 rows, validation, live prices, age/source and preview charts are built and tested. The paper-test gate before milestone 6 is next and needs about a week of running; it has not started.
 
 ## Done
 
@@ -49,6 +49,8 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions on
 - Real re-arm check with the saved paper key: `POST /api/rules/r_0001/rearm` on the held NVDA rule returned 409 `needs_confirm` and did not re-arm.
 - Running release app (2026-12-07): the Assets tab showed NVDA around 130.04 and ABDF `no trades`; the 536 px pane scrolled to Chart; the preview chart expanded and collapsed; export wrote `activity.csv` (1790 B) and `activity.json` (3279 B) to Downloads.
 - `python scripts/daily_summary.py` on the real data folder (2026-12-07): orders sent 1, filled 1, rejections 0, stale stops 2, no keys printed.
+- `python scripts/daily_summary.py` (2026-12-08): every count 0 (the app was opened after midnight and the bot was not run).
+- Release rebuild (2026-12-08): the release app started the bundled `backend-spike.exe` from `ui/src-tauri/target/release`, and the saved paper key was used: Cash $99,846.15, Equity $99,980.89, PAPER, Paused, connected.
 - Account gate: a failed poll leaves the bot running with `fresh` false and recovers on the next success; the bot blocks a BUY, logs one waiting entry, and buys after recovery; the gate returns false for a sell side. There is no sell execution yet.
 
 ## Not verified
@@ -67,8 +69,8 @@ STOPPED after the six paper-gate items and the two follow-up safety decisions on
 2. Finish checklist leftovers if wanted: M5 symbol priority, the SELL re-arm check once sells exist in milestone 6, and crypto as a later milestone.
 3. Keep live mode off.
 
-STOPPED at: six paper-gate items plus the account-poll and crypto decisions on `gate-week` (not merged); the paper gate has not started
-Done: account-poll fail-safe (buys blocked without fresh data, sells never blocked, auto-resume, no halt) with failure/recovery tests; crypto removed from the UI, parser and assets API; Assets table scroll fix; candle builder with 5 tests; 30-symbol cap recorded as xfail; daily summary command plus 406/reconnect/bot-start events; 100 tests pass, 1 xfailed.
+STOPPED at: six paper-gate items plus the account-poll and crypto decisions, merged into `main` (not pushed); the paper gate has not started
+Done: account-poll fail-safe (buys blocked without fresh data, sells never blocked, auto-resume, no halt) with failure/recovery tests; crypto removed from the UI, parser and assets API; Assets table scroll fix; candle builder with 5 tests; 30-symbol cap recorded as xfail; daily summary command plus 406/reconnect/bot-start events; release app rebuilt and confirmed on the bundled backend and saved paper key; 100 tests pass, 1 xfailed.
 Not verified: pixel-level UI look, symbol priority beyond 30, the bot reading live account freshness from Alpaca, cross-window History, SELL execution and re-arm (M6), amber Waiting chip, tray Quit by hand, real AI, live mode.
-Needs from me: read the safety-critical code and run the paper gate for about a week before milestone 6; rebuild the sidecar before the run.
+Needs from me: read the safety-critical code and run the paper gate for about a week before milestone 6.
 
