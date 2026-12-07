@@ -303,6 +303,34 @@ def test_account_poll_failure_marks_data_unfresh_and_recovers(tmp_path, monkeypa
     assert recovered["bot"]["state"] == "running"
 
 
+def test_account_data_older_than_the_bound_is_not_fresh(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY", "key")
+    monkeypatch.setenv("ALPACA_API_SECRET", "secret")
+    monkeypatch.setattr("backend.main.ACCOUNT_CACHE_SECONDS", 0)
+    monkeypatch.setattr("backend.main.ACCOUNT_STALE_SECONDS", -1)
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_account(self):
+            return SimpleNamespace(cash="1000", equity="1000", account_number="A")
+
+    monkeypatch.setattr("alpaca.trading.client.TradingClient", Client)
+    app = create_app(
+        token=TOKEN,
+        port=PORT,
+        data_dir=tmp_path,
+        env_file=str(tmp_path / "missing.env"),
+    )
+    with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
+        client.headers.update({"X-TDPRT-Token": TOKEN})
+        account = client.get("/api/state").json()["account"]
+
+    assert account["equity"] == 1000.0
+    assert account["fresh"] is False
+
+
 def test_saved_settings_key_wins_over_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ALPACA_API_KEY", "env-key")
     monkeypatch.setenv("ALPACA_API_SECRET", "env-secret")
