@@ -229,14 +229,14 @@ Spec references use `planning.md` section numbers.
 
 #### 4. One-shot execution
 **Read:** 7, 7.1, 7.2, 11.4, 13. **Level:** `lite` for order logic.
-- [ ] Executed state (red), re-arm button, delete ("-"), edit with unsaved marker.
+- [x] Executed state (red), re-arm button, delete ("-"), edit with unsaved marker.
 - [ ] BUY / SELL labels (text, not color alone); failed (orange), Waiting (amber), Running (green), Stopped (grey).
 - [ ] Re-arm rules: record kept in Activity; BUY re-arm while held asks for confirmation; SELL re-arm when nothing held shows "Nothing held, nothing to arm".
-- [ ] Activity tab with filters, History link per rule, export.
-- [ ] Bot reads current price by **REST polling** within the request cap until milestone 5.
-- [ ] Error handling: retry with the same client order ID; rejected orders become failed; reconciliation on restart before evaluating anything.
-- [ ] Tests: crash between "order sent" and "status saved" never buys twice; max order size blocks a buy and never a sell.
-- **Done when:** a rule places a paper order once, shows red, and its history is visible in Activity.
+- [x] Activity tab with filters, History link per rule, export.
+- [x] Bot reads current price by **REST polling** within the request cap until milestone 5. (Now the shared stream; moved into milestone 4.)
+- [x] Error handling: retry with the same client order ID; rejected orders become failed; reconciliation on restart before evaluating anything.
+- [x] Tests: crash between "order sent" and "status saved" never buys twice; max order size blocks a buy and never a sell.
+- **Done when:** a rule places a paper order once, shows red, and its history is visible in Activity. (Unit/integration test passes; the real paper run is pending.)
 
 #### 5. Asset box and live data
 **Read:** 4, 10.1, 10.6, 11.3. **Level:** `full`.
