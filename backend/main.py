@@ -216,6 +216,7 @@ def create_app(
                 app.state.market = MarketData(
                     market_symbols,
                     feed=app.state.settings.public()["feed"],
+                    log=activity.append,
                 )
             app.state.market.start()
             return app.state.market

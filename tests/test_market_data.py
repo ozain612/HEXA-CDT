@@ -84,7 +84,28 @@ def test_connection_limit_falls_back_to_delayed_polling():
     assert market.quote("SPY")["price"] == 42.0
 
 
+def test_406_is_logged_once():
+    events = []
+
+    def log(kind, message, data):
+        events.append((kind, message))
+
+    def listen(symbols, on_trade, stop):
+        raise StreamRefused(406, "connection limit exceeded")
+
+    market = MarketData(["SPY"], listen=listen, poll=lambda symbol: None, log=log)
+
+    def sleep(_seconds):
+        market._stop.set()
+
+    market.sleep = sleep
+    _run_and_join(market)
+
+    assert events == [("market", "stream refused (406)")]
+
+
 def test_other_refusal_also_falls_back_without_406_banner():
+
     calls = {"listen": 0}
 
     def listen(symbols, on_trade, stop):
@@ -107,8 +128,13 @@ def test_drop_reconnects_and_fills_gap():
     clock = Clock(1000.0)
     calls = {"listen": 0}
     bars_requests = []
+    events = []
+
+    def log(kind, message, data):
+        events.append((kind, message))
 
     def listen(symbols, on_trade, stop):
+
         calls["listen"] += 1
         if calls["listen"] == 1:
             on_trade({"symbol": "SPY", "price": 100.0, "trade_time_ms": 900_000})
@@ -121,12 +147,14 @@ def test_drop_reconnects_and_fills_gap():
         return [{"symbol": symbol, "close": 100.0}, {"symbol": symbol, "close": 100.5}]
 
     market = MarketData(
-        ["SPY"], listen=listen, rest_bars=rest_bars, clock=clock, sleep=lambda _s: None
+        ["SPY"], listen=listen, rest_bars=rest_bars, clock=clock, sleep=lambda _s: None, log=log
     )
     _run_and_join(market)
 
     assert calls["listen"] == 2
     assert market.reconnects == 1
+    assert ("market", "market reconnect") in events
+
     assert market.gaps_filled == 2
     assert bars_requests == [("SPY", 900_000)]
     assert market.quote("SPY")["price"] == 101.0

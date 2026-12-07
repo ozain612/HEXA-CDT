@@ -61,6 +61,7 @@ class MarketData:
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
         poll_interval: float = 5.0,
+        log: Callable[[str, str, dict], None] | None = None,
     ):
         self._symbols_arg = symbols
         self.feed = "all" if feed in {"all", "sip"} else "iex"
@@ -70,6 +71,7 @@ class MarketData:
         self.clock = clock
         self.sleep = sleep
         self.poll_interval = poll_interval
+        self._log = log
         self.lock = threading.Lock()
         self.listeners: list[queue.Queue] = []
         self.quotes: dict[str, Quote] = {}
@@ -108,6 +110,14 @@ class MarketData:
         with self.lock:
             if listener in self.listeners:
                 self.listeners.remove(listener)
+
+    def _log_event(self, message: str, data: dict) -> None:
+        if self._log is None:
+            return
+        try:
+            self._log("market", message, data)
+        except Exception:  # noqa: BLE001 - logging must not stop the stream
+            return
 
     def _set(self, mode: str, detail: str, banner: str | None = None) -> None:
         with self.lock:
@@ -242,6 +252,7 @@ class MarketData:
             except StreamRefused as error:
                 if error.code == 406:
                     self._set("delayed", error.message, CONNECTION_LIMIT_BANNER)
+                    self._log_event("stream refused (406)", {"detail": error.message})
                 else:
                     label = f"stream refused ({error.code})" if error.code else "stream refused"
                     self._set("delayed", error.message or label)
@@ -253,6 +264,7 @@ class MarketData:
                 return
             self._fill_gap()
             self.reconnects += 1
+            self._log_event("market reconnect", {"reconnects": self.reconnects})
             self.sleep(backoff)
             backoff = min(backoff * 2, 30)
 

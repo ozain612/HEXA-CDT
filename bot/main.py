@@ -94,6 +94,7 @@ def main() -> int:
         return 2
 
     activity = ActivityLog(data_dir / "activity.jsonl")
+    activity.append("safety", "bot started", {"trading_mode": settings.trading_mode})
     rules = RuleStore(data_dir / "rules.json")
     pending = PendingOrderStore(data_dir / "pending_orders.json")
     broker = AlpacaBroker.paper(
