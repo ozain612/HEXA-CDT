@@ -235,7 +235,7 @@ Spec references use `planning.md` section numbers.
 - [x] Activity tab with filters, History link per rule, export.
 - [x] Bot reads current price by **REST polling** within the request cap until milestone 5. (Now the shared stream; moved into milestone 4.)
 - [x] Error handling: retry with the same client order ID; rejected orders become failed; reconciliation on restart before evaluating anything.
-- [x] Tests: crash between "order sent" and "status saved" never buys twice; max order size blocks a buy and never a sell.
+- [x] Tests: crash between "order sent" and "status saved" never buys twice; max order size blocks a buy and never a sell. (`scripts/crash_test.py` hard-kills the bot at ten points; reconcile never re-sends, only a running `execute()` resubmits with the same ID.)
 - **Done when:** a rule places a paper order once, shows red, and its history is visible in Activity. **Met 2026-12-07:** NVDA `r_0001` filled once (0.038203004 shares at $130.618), the rule is red, and Activity has `order sent` / `order filled`.
 
 #### 5. Asset box and live data
@@ -258,6 +258,8 @@ Before milestone 6, run milestones 0 to 5 on **paper for about a week**.
 
 - [ ] Bot left running through several sessions, including a restart and a sleep/wake.
 - [ ] Activity log read daily. Every unexplained entry understood.
+- [ ] `python scripts\gate_check.py --since <first day>` before each daily row; all seven checks pass (`docs/paper-gate.md`).
+- [ ] `python scripts\crash_test.py` at the start and after any bot change; every hard-kill run passes.
 - [ ] No duplicate orders, no oversells, no stuck Waiting states without a reason.
 - [ ] Kill switch tested live on paper.
 - [ ] Safety defaults reviewed (max order size, daily loss, close cutoff) and recorded in plan section 17.
@@ -265,6 +267,8 @@ Before milestone 6, run milestones 0 to 5 on **paper for about a week**.
 - [ ] Bugs found are fixed **with a test first**.
 
 Do not start the larger rule types on top of an unproven base.
+
+**Ready 2026-12-08:** `scripts/gate_check.py` (7 checks, exit 0/1/2), `scripts/crash_test.py` (10 hard kills against a fake broker), `docs/paper-gate.md` (runbook) and `docs/paper-gate-log.md` (one row per trading day). Reconcile no longer re-sends an order the broker never got; every `order sent` records the quote age (`8c05e47`).
 
 **Resolved before this gate (2026-12-07):**
 

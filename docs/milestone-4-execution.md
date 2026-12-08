@@ -1,6 +1,6 @@
 # Milestone 4 execution API
 
-**Status:** implemented in `bot/execution.py` (`f53f582`, hardened in `92a31a1`) and verified with a real paper NVDA fill on 2026-12-07. The live stream, Activity UI filters, and the asset box landed in milestones 4-5; scan rules and sell rules remain out of scope until later milestones.
+**Status:** implemented in `bot/execution.py` (`f53f582`, hardened in `92a31a1` and `8c05e47`) and verified with a real paper NVDA fill on 2026-12-07. The live stream, Activity UI filters, and the asset box landed in milestones 4-5; scan rules and sell rules remain out of scope until later milestones.
 
 This note fixes the order-placement boundary that was used while milestone 4 code was written.
 It covers one-shot buys and crash safety.
@@ -49,8 +49,10 @@ pending order.
    record. Activity gets the order entry with both the client and broker IDs.
 6. If the process stops between 3 and 5, the next `reconcile()` finds the
    pending record and asks the broker by client order ID. A missing broker
-   order is resubmitted with the same ID. A filled order marks the rule
-   executed. A rejected order marks it failed. Neither path buys twice.
+   order stays pending (`reconcile` never re-sends, since `8c05e47`); the next
+   `execute()` resubmits it with the same ID once the bot is running. A filled
+   order marks the rule executed. A rejected order marks it failed. Neither
+   path buys twice.
 
 `PendingOrderStore` is one JSON object in the app data folder, written with the
 existing atomic JSON helpers and with at most one pending order per rule.
@@ -59,7 +61,9 @@ existing atomic JSON helpers and with at most one pending order per rule.
 
 `orders` kind, with the client order ID and the broker order ID when known:
 
-- `order sent`: rule, symbol, buy, notional, client order ID.
+- `order sent`: rule, symbol, buy, notional, client order ID, and the quote
+  `age_seconds` the decision used (`null` when it was unknown; the paper-gate
+  checker treats that as stale).
 - `order filled`: broker order ID, filled quantity and average price.
 - `order rejected`: broker reason.
 - `orders reconciled`: counts after a restart.
@@ -72,6 +76,9 @@ No key, secret or local API token is written.
 - The pending record exists on disk when `submit_buy` is called.
 - A transient submit failure retries with the same ID.
 - A restart reconcile marks the rule executed without a second submit.
+- A restart reconcile does not resubmit an order the broker never got; a
+  running `execute()` does, with the same ID (`scripts/crash_test.py` also
+  hard-kills the bot at ten points).
 - A filled order sets `status=executed`, `executed_at`, `order_id`, and logs the
   client and broker IDs in Activity.
 - A rejected order sets `status=failed`, leaves `executed_at` empty and logs the
