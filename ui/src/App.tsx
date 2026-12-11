@@ -468,13 +468,22 @@ type RuleRecord = {
   id: string;
   text: string;
   line?: string;
+  type?: string;
   symbol: string;
   mode: string;
   status: string;
   parsed_by?: string | null;
   max_open_positions?: number | null;
   exit?: { type: string; minutes: number } | null;
-  condition: { window_minutes: number; min_increase_pct: string | number };
+  condition?: { window_minutes: number; min_increase_pct: string | number } | null;
+  schedule?: {
+    interval_minutes: number;
+    buy_count: number;
+    buys_done: number;
+    skipped?: number;
+    next_at?: string | null;
+    expires_at?: string | null;
+  } | null;
   action: { side: string; notional_usd: string | number };
 };
 
@@ -538,13 +547,19 @@ type AlpacaReply = {
 };
 
 function RulePreview({ rule, line }: { rule: RuleRecord; line: string }) {
+  const detail =
+    rule.type === "schedule" && rule.schedule
+      ? `every ${rule.schedule.interval_minutes}m \u00b7 ${rule.schedule.buy_count} buys`
+      : rule.condition
+        ? `window ${rule.condition.window_minutes}m \u00b7 ${rule.condition.min_increase_pct}% \u00b7 ${rule.mode}`
+        : rule.mode;
   return (
     <div className="rule-preview">
       <strong>{line || rule.text}</strong>
       <span>
-        {rule.action.side.toUpperCase()} ${rule.action.notional_usd} {rule.symbol} ·
-        window {rule.condition.window_minutes}m ·{" "}
-        {rule.condition.min_increase_pct}% · {rule.mode}
+        {rule.action.side.toUpperCase()} ${rule.action.notional_usd} {rule.symbol}
+        {" \u00b7 "}
+        {detail}
       </span>
     </div>
   );

@@ -226,6 +226,40 @@
       }
     },
     {
+      "name": "scheduled buys every minute",
+      "sentence": "buy 1 dollar NVDA stock every min for the next 5 mins",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "schedule",
+          "mode": "once",
+          "symbol": "NVDA",
+          "asset_class": "stock",
+          "schedule": {
+            "interval_minutes": 1,
+            "buy_count": 5
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "type": "schedule",
+          "schedule": {
+            "interval_minutes": 1,
+            "buy_count": 5,
+            "buys_done": 0,
+            "next_at": null,
+            "expires_at": null
+          }
+        }
+      }
+    },
+    {
       "name": "bad missing amount",
       "sentence": "Buy NVDA when it is 1% above its 5-minute average.",
       "ai": {

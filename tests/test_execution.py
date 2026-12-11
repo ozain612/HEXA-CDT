@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from backend.core import ActivityLog
@@ -29,6 +29,26 @@ def _rule() -> Rule:
                 "min_increase_pct": 1,
             },
             "action": {"side": "buy", "notional_usd": 100},
+        }
+    )
+
+
+def _schedule_rule(now: datetime, count: int = 2) -> Rule:
+    return Rule.from_json(
+        {
+            "id": "r_0002",
+            "type": "schedule",
+            "symbol": "NVDA",
+            "asset_class": "stock",
+            "mode": "once",
+            "schedule": {
+                "interval_minutes": 1,
+                "buy_count": count,
+                "buys_done": 0,
+                "next_at": now.isoformat(),
+                "expires_at": (now + timedelta(minutes=count)).isoformat(),
+            },
+            "action": {"side": "buy", "notional_usd": 1},
         }
     )
 
@@ -278,3 +298,30 @@ def test_reject_marks_failed_without_submitting(tmp_path):
     assert saved["status"] == "failed"
     assert saved["executed_at"] is None
     assert "above the maximum order size" in json.dumps(activity.read())
+
+
+def test_schedule_fill_advances_and_final_fill_completes(tmp_path):
+    now = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+    rule = _schedule_rule(now, count=2)
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    broker = FakeBroker()
+    executor = Executor(rules, pending, broker, activity, clock=lambda: now)
+
+    executor.execute(rule)
+
+    saved = rules.load()[0]
+    assert saved["status"] == "active"
+    assert saved["schedule"]["buys_done"] == 1
+    assert saved["schedule"]["next_at"] == (now + timedelta(minutes=1)).isoformat()
+    assert saved["executed_at"] is None
+
+    executor.execute(Rule.from_json(saved))
+
+    saved = rules.load()[0]
+    assert saved["status"] == "executed"
+    assert saved["schedule"]["buys_done"] == 2
+    assert saved["schedule"]["next_at"] is None
+    assert saved["executed_at"] == now.isoformat()
+    assert len(broker.requests) == 2

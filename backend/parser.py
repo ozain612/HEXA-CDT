@@ -30,18 +30,17 @@ RULE_SCHEMA: dict[str, Any] = {
                 "mode",
                 "symbol",
                 "asset_class",
-                "condition",
                 "action",
             ],
             "properties": {
-                "type": {"type": "string", "enum": ["trigger"]},
+                "type": {"type": "string", "enum": ["trigger", "schedule"]},
                 "mode": {"type": "string", "enum": ["once", "continuous"]},
                 "symbol": {"type": "string"},
                 "asset_class": {"type": "string", "enum": ["stock", "crypto"]},
                 "max_open_positions": {"type": ["integer", "null"], "minimum": 1},
                 "text": {"type": "string"},
                 "condition": {
-                    "type": "object",
+                    "type": ["object", "null"],
                     "additionalProperties": False,
                     "required": [
                         "compare",
@@ -57,6 +56,15 @@ RULE_SCHEMA: dict[str, Any] = {
                         },
                         "window_minutes": {"type": "integer"},
                         "min_increase_pct": {"type": "number"},
+                    },
+                },
+                "schedule": {
+                    "type": ["object", "null"],
+                    "additionalProperties": False,
+                    "required": ["interval_minutes", "buy_count"],
+                    "properties": {
+                        "interval_minutes": {"type": "integer", "minimum": 1},
+                        "buy_count": {"type": "integer", "minimum": 1},
                     },
                 },
                 "action": {
@@ -84,12 +92,12 @@ RULE_SCHEMA: dict[str, Any] = {
 
 SYSTEM_PROMPT = """You convert one trading instruction into one JSON rule.
 You never decide whether to trade. You only parse.
-The supported rule is a single-asset trigger:
-- current price at least X percent above the average close of the last N minutes
-- buy a fixed dollar amount
-- run once or continuously
-- optional hold-minutes exit and position limit
-Return only the schema JSON. Do not invent amounts. If an amount is missing, return needs_clarification. Do not save opinions as rules. Use only an asset from the asset box.
+The supported rules are single-asset buys:
+- trigger: current price at least X percent above the average close of the last N minutes
+- schedule: buy a fixed dollar amount every N minutes, a fixed number of times, with no price condition
+Trigger rules run once or continuously and may have a hold-minutes exit and position limit.
+For a schedule use type "schedule", mode "once", no condition, and schedule {interval_minutes, buy_count}. The first buy happens now. For example, "buy 1 dollar NVDA every minute for the next 5 minutes" becomes interval_minutes 1 and buy_count 5. If a schedule is missing its count, return needs_clarification and ask how many times.
+Return only the schema JSON. Do not invent amounts or counts. If one is missing, return needs_clarification. Do not save opinions as rules. Use only an asset from the asset box.
 "Balance" in a balance gate or a buy size means cash. "Account value" or "total" means equity and must be clarified."""
 
 
@@ -270,8 +278,17 @@ def parse_sentence(
 
 
 def describe(rule: dict[str, Any]) -> str:
-    condition = rule["condition"]
     action = rule["action"]
+    if rule.get("type") == "schedule":
+        schedule = rule["schedule"]
+        times = "time" if schedule["buy_count"] == 1 else "times"
+        unit = "minute" if schedule["interval_minutes"] == 1 else "minutes"
+        return (
+            f"{action['side'].upper()} ${action['notional_usd']} of {rule['symbol']} "
+            f"every {schedule['interval_minutes']} {unit}, "
+            f"{schedule['buy_count']} {times}, starting now."
+        )
+    condition = rule["condition"]
     parts = [
         f"{action['side'].upper()} ${action['notional_usd']} of {rule['symbol']}",
         f"when price is {condition['min_increase_pct']}% above its "

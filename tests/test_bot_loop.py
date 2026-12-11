@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -23,6 +23,26 @@ def _rule(**overrides):
             "min_increase_pct": 1,
         },
         "action": {"side": "buy", "notional_usd": 100},
+    }
+    data.update(overrides)
+    return Rule.from_json(data)
+
+
+def _schedule_rule(now=NOW, interval=1, count=5, **overrides):
+    data = {
+        "id": "r_0002",
+        "type": "schedule",
+        "symbol": "NVDA",
+        "asset_class": "stock",
+        "mode": "once",
+        "schedule": {
+            "interval_minutes": interval,
+            "buy_count": count,
+            "buys_done": 0,
+            "next_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=interval * count)).isoformat(),
+        },
+        "action": {"side": "buy", "notional_usd": 1},
     }
     data.update(overrides)
     return Rule.from_json(data)
@@ -80,7 +100,15 @@ class FakeBroker:
 
 
 def _setup(
-    tmp_path, market, *, rule=None, limits=None, state="running", broker=None, account=None
+    tmp_path,
+    market,
+    *,
+    rule=None,
+    limits=None,
+    state="running",
+    broker=None,
+    account=None,
+    clock=lambda: NOW,
 ):
     rule = rule or _rule()
     rules = RuleStore(tmp_path / "rules.json")
@@ -88,7 +116,11 @@ def _setup(
     activity = ActivityLog(tmp_path / "activity.jsonl")
     broker = broker or FakeBroker()
     executor = Executor(
-        rules, PendingOrderStore(tmp_path / "pending_orders.json"), broker, activity
+        rules,
+        PendingOrderStore(tmp_path / "pending_orders.json"),
+        broker,
+        activity,
+        clock=clock,
     )
     loop = BotLoop(
         rules,
@@ -98,7 +130,7 @@ def _setup(
         state=lambda: state,
         limits=lambda: limits or SafetyLimits(),
         account=account or (lambda: True),
-        clock=lambda: NOW,
+        clock=clock,
     )
     return loop, rules, activity, broker
 
@@ -221,3 +253,76 @@ def test_account_data_never_blocks_a_sell():
     assert account_blocks("sell", True) is False
     assert account_blocks("buy", False) is True
     assert account_blocks("buy", True) is False
+
+
+def test_schedule_buys_once_a_minute_and_stops_after_five(tmp_path):
+    now = {"value": NOW}
+    loop, rules, _, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(),
+        clock=lambda: now["value"],
+    )
+
+    for expected in range(1, 6):
+        loop.tick()
+        saved = rules.load()[0]
+        assert len(broker.requests) == expected
+        assert saved["schedule"]["buys_done"] == expected
+        assert saved["status"] == ("executed" if expected == 5 else "active")
+        if expected < 5:
+            now["value"] += timedelta(minutes=1)
+
+    assert [item.notional for item in broker.requests] == [Decimal("1")] * 5
+    assert len({item.client_order_id for item in broker.requests}) == 5
+
+
+def test_schedule_does_not_buy_before_its_next_time(tmp_path):
+    now = {"value": NOW}
+    loop, rules, _, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(),
+        clock=lambda: now["value"],
+    )
+
+    loop.tick()
+    now["value"] += timedelta(seconds=59)
+    loop.tick()
+
+    assert len(broker.requests) == 1
+    assert rules.load()[0]["schedule"]["buys_done"] == 1
+
+
+def test_expired_schedule_fails_without_catching_up(tmp_path):
+    now = {"value": NOW}
+    loop, rules, activity, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(),
+        clock=lambda: now["value"],
+    )
+
+    loop.tick()
+    now["value"] += timedelta(minutes=6)
+    loop.tick()
+
+    assert len(broker.requests) == 1
+    assert rules.load()[0]["status"] == "failed"
+    assert "schedule expired" in [item["message"] for item in activity.read()]
+
+
+def test_schedule_waits_when_the_market_is_closed(tmp_path):
+    closed = datetime(2026, 12, 12, 15, 0, tzinfo=UTC)
+    loop, rules, activity, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(now=closed),
+        clock=lambda: closed,
+    )
+
+    loop.tick()
+
+    assert broker.requests == []
+    assert rules.load()[0]["status"] == "active"
+    assert "market closed" in [item["message"] for item in activity.read()]

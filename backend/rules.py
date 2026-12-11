@@ -139,13 +139,37 @@ class Exit:
 
 
 @dataclass(frozen=True)
+class Schedule:
+    interval_minutes: int
+    buy_count: int
+    buys_done: int = 0
+    next_at: str | None = None
+    expires_at: str | None = None
+
+
+def _iso_or_none(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError(f"{name} must be an ISO timestamp") from error
+    if moment.tzinfo is None:
+        raise ValueError(f"{name} must include a timezone")
+    return text
+
+
+@dataclass(frozen=True)
 class Rule:
     id: str
     symbol: str
     asset_class: str
     mode: str
-    condition: Condition
+    condition: Condition | None
     action: Action
+    type: str = "trigger"
+    schedule: Schedule | None = None
     text: str = ""
     max_open_positions: int | None = None
     exit: Exit | None = None
@@ -170,6 +194,7 @@ class Rule:
                 "mode",
                 "condition",
                 "action",
+                "schedule",
                 "max_open_positions",
                 "exit",
                 "parsed_by",
@@ -180,11 +205,14 @@ class Rule:
             },
             "rule",
         )
-        if data.get("type", "trigger") != "trigger":
-            raise ValueError("only trigger rules are supported")
+        rule_type = str(data.get("type", "trigger"))
+        if rule_type not in {"trigger", "schedule"}:
+            raise ValueError("type must be trigger or schedule")
         mode = data.get("mode", "once")
         if mode not in {"once", "continuous"}:
             raise ValueError("mode must be once or continuous")
+        if rule_type == "schedule" and mode != "once":
+            raise ValueError("schedule rules run once")
         asset_class = data.get("asset_class", "stock")
         if asset_class not in {"stock", "crypto"}:
             raise ValueError("asset_class must be stock or crypto")
@@ -192,31 +220,71 @@ class Rule:
         if not symbol:
             raise ValueError("symbol is required")
 
-        condition_data = data.get("condition")
-        if not isinstance(condition_data, dict):
-            raise ValueError("condition is required")
-        _reject_unknown(
-            condition_data,
-            {"compare", "against", "window_minutes", "min_increase_pct"},
-            "condition",
-        )
-        if condition_data.get("compare", "current_price") != "current_price":
-            raise ValueError("condition compare must be current_price")
-        if condition_data.get("against") != "avg_price_window":
-            raise ValueError("condition against must be avg_price_window")
-        try:
-            window_minutes = int(condition_data.get("window_minutes", 0))
-        except (TypeError, ValueError) as error:
-            raise ValueError("window_minutes must be an integer") from error
-        if window_minutes <= 0:
-            raise ValueError("window_minutes must be positive")
-        if "min_increase_pct" not in condition_data:
-            raise ValueError("min_increase_pct is required")
-        min_increase_pct = _decimal(
-            condition_data["min_increase_pct"], "min_increase_pct"
-        )
-        if min_increase_pct < 0:
-            raise ValueError("min_increase_pct must not be negative")
+        condition = None
+        schedule = None
+        if rule_type == "trigger":
+            condition_data = data.get("condition")
+            if not isinstance(condition_data, dict):
+                raise ValueError("condition is required")
+            _reject_unknown(
+                condition_data,
+                {"compare", "against", "window_minutes", "min_increase_pct"},
+                "condition",
+            )
+            if condition_data.get("compare", "current_price") != "current_price":
+                raise ValueError("condition compare must be current_price")
+            if condition_data.get("against") != "avg_price_window":
+                raise ValueError("condition against must be avg_price_window")
+            try:
+                window_minutes = int(condition_data.get("window_minutes", 0))
+            except (TypeError, ValueError) as error:
+                raise ValueError("window_minutes must be an integer") from error
+            if window_minutes <= 0:
+                raise ValueError("window_minutes must be positive")
+            if "min_increase_pct" not in condition_data:
+                raise ValueError("min_increase_pct is required")
+            min_increase_pct = _decimal(
+                condition_data["min_increase_pct"], "min_increase_pct"
+            )
+            if min_increase_pct < 0:
+                raise ValueError("min_increase_pct must not be negative")
+            condition = Condition(window_minutes, min_increase_pct)
+            if data.get("schedule") is not None:
+                raise ValueError("trigger rules cannot have a schedule")
+        else:
+            if data.get("condition") is not None:
+                raise ValueError("schedule rules cannot have a condition")
+            if data.get("exit") is not None:
+                raise ValueError("schedule rules cannot have an exit")
+            if data.get("max_open_positions") is not None:
+                raise ValueError("schedule rules cannot have a position limit")
+            schedule_data = data.get("schedule")
+            if not isinstance(schedule_data, dict):
+                raise ValueError("schedule is required")
+            _reject_unknown(
+                schedule_data,
+                {"interval_minutes", "buy_count", "buys_done", "next_at", "expires_at"},
+                "schedule",
+            )
+            try:
+                interval_minutes = int(schedule_data.get("interval_minutes", 0))
+                buy_count = int(schedule_data.get("buy_count", 0))
+                buys_done = int(schedule_data.get("buys_done", 0))
+            except (TypeError, ValueError) as error:
+                raise ValueError("schedule counts must be integers") from error
+            if interval_minutes <= 0:
+                raise ValueError("interval_minutes must be positive")
+            if buy_count <= 0:
+                raise ValueError("buy_count must be positive")
+            if not 0 <= buys_done <= buy_count:
+                raise ValueError("buys_done must be between 0 and buy_count")
+            schedule = Schedule(
+                interval_minutes=interval_minutes,
+                buy_count=buy_count,
+                buys_done=buys_done,
+                next_at=_iso_or_none(schedule_data.get("next_at"), "next_at"),
+                expires_at=_iso_or_none(schedule_data.get("expires_at"), "expires_at"),
+            )
 
         action_data = data.get("action")
         if not isinstance(action_data, dict):
@@ -265,8 +333,10 @@ class Rule:
             symbol=symbol,
             asset_class=asset_class,
             mode=mode,
-            condition=Condition(window_minutes, min_increase_pct),
+            condition=condition,
             action=Action("buy", notional_usd),
+            type=rule_type,
+            schedule=schedule,
             text=str(data.get("text", "")),
             max_open_positions=max_open_positions,
             exit=exit_rule,
@@ -278,35 +348,43 @@ class Rule:
         )
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
-            "type": "trigger",
+            "type": self.type,
             "text": self.text,
             "symbol": self.symbol,
             "asset_class": self.asset_class,
             "mode": self.mode,
-            "condition": {
-                "compare": "current_price",
-                "against": "avg_price_window",
-                "window_minutes": self.condition.window_minutes,
-                "min_increase_pct": str(self.condition.min_increase_pct),
-            },
             "action": {
                 "side": self.action.side,
                 "notional_usd": str(self.action.notional_usd),
             },
-            "max_open_positions": self.max_open_positions,
-            "exit": (
-                {"type": self.exit.type, "minutes": self.exit.minutes}
-                if self.exit
-                else None
-            ),
             "parsed_by": self.parsed_by,
             "status": self.status,
             "created_at": self.created_at,
             "executed_at": self.executed_at,
             "order_id": self.order_id,
         }
+        if self.condition is not None:
+            data["condition"] = {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": self.condition.window_minutes,
+                "min_increase_pct": str(self.condition.min_increase_pct),
+            }
+        if self.schedule is not None:
+            data["schedule"] = {
+                "interval_minutes": self.schedule.interval_minutes,
+                "buy_count": self.schedule.buy_count,
+                "buys_done": self.schedule.buys_done,
+                "next_at": self.schedule.next_at,
+                "expires_at": self.schedule.expires_at,
+            }
+        if self.max_open_positions is not None:
+            data["max_open_positions"] = self.max_open_positions
+        if self.exit is not None:
+            data["exit"] = {"type": self.exit.type, "minutes": self.exit.minutes}
+        return data
 
 
 @dataclass(frozen=True)
@@ -325,6 +403,8 @@ def evaluate_rule(
     now: datetime,
     current_price: Decimal | None = None,
 ) -> Decision:
+    if rule.type != "trigger" or rule.condition is None:
+        raise ValueError("only trigger rules are evaluated")
     if rule.action.side != "buy":
         raise ValueError("only buy rules are evaluated")
     expected = rule.condition.window_minutes
@@ -432,6 +512,8 @@ class ReplayResult:
 def replay(
     rule: Rule, bars: list[Bar], broker: FakeBroker | None = None
 ) -> ReplayResult:
+    if rule.type != "trigger":
+        raise ValueError("replay supports trigger rules only")
     if rule.mode != "once":
         raise ValueError("replay supports once mode only")
     broker = broker if broker is not None else FakeBroker()

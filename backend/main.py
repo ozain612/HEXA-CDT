@@ -13,7 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,21 @@ from backend.spike_server import ALLOWED_ORIGINS, Feed, alpaca_config, load_env,
 
 ACCOUNT_STALE_SECONDS = 90
 ACCOUNT_CACHE_SECONDS = 5
+
+
+def _start_schedule(rule: dict[str, Any], now: datetime) -> dict[str, Any]:
+    data = dict(rule)
+    schedule = dict(data.get("schedule") or {})
+    try:
+        interval = int(schedule.get("interval_minutes", 0))
+        count = int(schedule.get("buy_count", 0))
+    except (TypeError, ValueError):
+        return data
+    schedule["buys_done"] = 0
+    schedule["next_at"] = now.isoformat()
+    schedule["expires_at"] = (now + timedelta(minutes=interval * count)).isoformat()
+    data["schedule"] = schedule
+    return data
 
 
 class SettingsUpdate(BaseModel):
@@ -645,6 +660,8 @@ def create_app(
             data["status"] = "active"
             data.pop("executed_at", None)
             data.pop("order_id", None)
+            if data.get("type") == "schedule":
+                data = _start_schedule(data, datetime.now(UTC))
             rules.update(rule_id, data)
             activity.append(
                 "rules",
@@ -687,8 +704,11 @@ def create_app(
 
     @app.post("/api/rules/confirm")
     def confirm_rule(payload: ConfirmRuleRequest):
+        data = dict(payload.rule)
+        if data.get("type") == "schedule":
+            data = _start_schedule(data, datetime.now(UTC))
         try:
-            rule = Rule.from_json(payload.rule)
+            rule = Rule.from_json(data)
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=422)
         existing = {item["id"] for item in rules.load()}

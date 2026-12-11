@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Protocol
@@ -123,12 +123,14 @@ class Executor:
         activity: ActivityLog,
         *,
         id_factory: Callable[[], str] = new_client_order_id,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ):
         self.rules = rules
         self.pending = pending
         self.broker = broker
         self.activity = activity
         self.id_factory = id_factory
+        self.clock = clock
 
     def reconcile(self) -> list[ExecutionResult]:
         results = []
@@ -205,7 +207,7 @@ class Executor:
 
     def _finish(self, request: OrderRequest, order: BrokerOrder) -> ExecutionResult:
         if order.state == "filled":
-            self._mark_rule(request.rule_id, "executed", order.order_id)
+            self._complete_rule(request.rule_id, order.order_id)
             self.activity.append(
                 "orders",
                 "order filled",
@@ -256,7 +258,41 @@ class Executor:
             if item.get("id") == rule_id:
                 item["status"] = status
                 item["executed_at"] = (
-                    datetime.now(UTC).isoformat() if status == "executed" else None
+                    self.clock().isoformat() if status == "executed" else None
                 )
                 item["order_id"] = order_id
         self.rules.save(rules)
+
+    def _complete_rule(self, rule_id: str, order_id: str) -> None:
+        rules = self.rules.load()
+        for item in rules:
+            if item.get("id") != rule_id:
+                continue
+            if item.get("type") != "schedule":
+                item["status"] = "executed"
+                item["executed_at"] = self.clock().isoformat()
+                item["order_id"] = order_id
+                self.rules.save(rules)
+                return
+            if item.get("order_id") == order_id:
+                return
+            schedule = dict(item.get("schedule") or {})
+            done = int(schedule.get("buys_done", 0)) + 1
+            total = int(schedule.get("buy_count", done))
+            now = self.clock()
+            schedule["buys_done"] = done
+            item["order_id"] = order_id
+            if done >= total:
+                item["status"] = "executed"
+                item["executed_at"] = now.isoformat()
+                schedule["next_at"] = None
+            else:
+                item["status"] = "active"
+                item["executed_at"] = None
+                interval = int(schedule.get("interval_minutes", 1))
+                schedule["next_at"] = (
+                    now + timedelta(minutes=interval)
+                ).isoformat()
+            item["schedule"] = schedule
+            self.rules.save(rules)
+            return

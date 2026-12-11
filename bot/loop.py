@@ -6,12 +6,12 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Protocol
 
 from backend.core import SafetyLimits, evaluate_order
-from backend.rules import Bar, Rule, evaluate_rule
+from backend.rules import Bar, Rule, evaluate_rule, session_key
 from backend.rules_store import RuleStore
 from bot.execution import ExecutionResult, Executor
 
@@ -47,6 +47,16 @@ def bars_from_rows(symbol: str, rows: list[dict[str, Any]]) -> list[Bar]:
         except (KeyError, TypeError, ValueError):
             continue
     return bars
+
+
+def _moment(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment
 
 
 @dataclass
@@ -100,10 +110,50 @@ class BotLoop:
         limits = self.limits()
         for item in self.rules.load():
             rule = Rule.from_json(item)
-            # shortcut: continuous rules arrive with scan/position limits in milestone 6.
-            if rule.mode != "once" or rule.status != "active":
+            if rule.status != "active":
                 continue
-            result.evaluated += 1
+            if rule.type == "schedule":
+                result.evaluated += 1
+                if rule.schedule is None:
+                    continue
+                schedule = rule.schedule
+                next_at = _moment(schedule.next_at)
+                expires_at = _moment(schedule.expires_at)
+                if expires_at is None:
+                    data = rule.to_json()
+                    data["schedule"]["next_at"] = now.isoformat()
+                    data["schedule"]["expires_at"] = (
+                        now
+                        + timedelta(
+                            minutes=schedule.buy_count * schedule.interval_minutes
+                        )
+                    ).isoformat()
+                    self.rules.update(rule.id, data)
+                    rule = Rule.from_json(data)
+                    schedule = rule.schedule
+                    next_at = _moment(schedule.next_at)
+                    expires_at = _moment(schedule.expires_at)
+                if expires_at is not None and now > expires_at:
+                    self._expire(rule)
+                    continue
+                if next_at is not None and now < next_at:
+                    continue
+                if session_key(now, rule.asset_class) is None:
+                    result.waiting = True
+                    if rule.id not in self._waiting:
+                        self._waiting.add(rule.id)
+                        self.activity.append(
+                            "waiting",
+                            "market closed",
+                            {"rule_id": rule.id, "symbol": rule.symbol},
+                        )
+                    continue
+                self._waiting.discard(rule.id)
+            else:
+                # shortcut: continuous rules arrive with scan/position limits in milestone 6.
+                if rule.mode != "once":
+                    continue
+                result.evaluated += 1
 
             quote = self.market.quote(rule.symbol)
             price = quote.get("price")
@@ -128,11 +178,12 @@ class BotLoop:
                 continue
             self._waiting.discard(rule.id)
 
-            bars = self.market.bars(rule.symbol, rule.condition.window_minutes)
-            decision = evaluate_rule(rule, bars, now, Decimal(str(price)))
-            if not decision.signal:
-                self._account_waiting.discard(rule.id)
-                continue
+            if rule.type == "trigger" and rule.condition is not None:
+                bars = self.market.bars(rule.symbol, rule.condition.window_minutes)
+                decision = evaluate_rule(rule, bars, now, Decimal(str(price)))
+                if not decision.signal:
+                    self._account_waiting.discard(rule.id)
+                    continue
 
             if account_blocks(rule.action.side, self.account()):
                 result.waiting = True
@@ -153,6 +204,20 @@ class BotLoop:
 
             result.executed.append(self.executor.execute(rule, quote_age=age))
         return result
+
+    def _expire(self, rule: Rule) -> None:
+        data = rule.to_json()
+        data["status"] = "failed"
+        data["executed_at"] = None
+        data["schedule"]["next_at"] = None
+        self.rules.update(rule.id, data)
+        self.activity.append(
+            "rules",
+            "schedule expired",
+            {"rule_id": rule.id, "symbol": rule.symbol},
+        )
+        self._waiting.discard(rule.id)
+        self._account_waiting.discard(rule.id)
 
     def run(self, stop: threading.Event) -> None:
         self.reconcile()
