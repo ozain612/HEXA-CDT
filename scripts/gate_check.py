@@ -164,7 +164,7 @@ def check_one_order_per_rule(
     bad = sorted(
         rule
         for rule, ids in orders.items()
-        if len(ids) > limits.get(rule, 0)
+        if len(ids) > limits.get(rule, 1)
     )
     detail = (
         f"{len(one_shot)} one-shot rule(s) on file, "

@@ -127,6 +127,17 @@ def test_schedule_over_its_buy_count_fails(tmp_path):
     assert "r_0002" in checks["one order per rule"].detail
 
 
+def test_deleted_rule_with_one_order_does_not_fail(tmp_path):
+    entries = [
+        _entry(0, "bot started", "safety", {"state": "running"}),
+        _sent(cid="tdprt-9", rule="r_9999"),
+        _filled(cid="tdprt-9", rule="r_9999"),
+    ]
+    checks = _checks(_setup(tmp_path, entries))
+
+    assert checks["one order per rule"].ok is True
+
+
 def test_unsettled_order_fails(tmp_path):
     entries = [
         _entry(0, "bot started", "safety", {"state": "running"}),
