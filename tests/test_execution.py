@@ -181,6 +181,40 @@ def test_restart_reconciles_without_a_second_buy(tmp_path):
     assert saved["order_id"] == "b-9"
 
 
+def test_schedule_restart_reconciles_without_a_second_buy(tmp_path):
+    now = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+    rule = _schedule_rule(now, count=2)
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    request = OrderRequest(
+        client_order_id="tdprt-" + "8" * 32,
+        rule_id=rule.id,
+        symbol=rule.symbol,
+        notional=rule.action.notional_usd,
+    )
+    pending.add(request, now)
+    broker = FakeBroker()
+    broker.known[request.client_order_id] = BrokerOrder(
+        client_order_id=request.client_order_id,
+        order_id="b-8",
+        state="filled",
+        filled_qty=Decimal("1"),
+        filled_avg_price=Decimal("150"),
+    )
+
+    results = Executor(rules, pending, broker, activity, clock=lambda: now).reconcile()
+
+    assert results == [
+        ExecutionResult(status="executed", client_order_id=request.client_order_id)
+    ]
+    assert broker.requests == []
+    saved = rules.load()[0]
+    assert saved["schedule"]["buys_done"] == 1
+    assert saved["status"] == "active"
+    assert saved["schedule"]["next_at"] == (now + timedelta(minutes=1)).isoformat()
+
+
 def test_rejected_order_is_failed_not_red(tmp_path):
     rule = _rule()
     rules = _rules(tmp_path, rule)
