@@ -27,6 +27,7 @@ import {
 } from "lightweight-charts";
 import "./App.css";
 import { nextCandle, type Candle } from "./candle";
+import { scheduleStatus } from "./ruleStatus";
 
 type WorkspaceKey =
   | "assets"
@@ -1075,6 +1076,7 @@ function RulesPanel() {
             const original = rule.text || rule.line || "";
             const draft = drafts[rule.id] ?? original;
             const changed = draft !== original;
+            const status = scheduleStatus(rule);
             return (
               <li
                 key={rule.id}
@@ -1101,8 +1103,9 @@ function RulesPanel() {
                     }
                   />
                   <small>
-                    {rule.status} · {rule.parsed_by || "manual"} · {rule.id}
+                    {rule.status} � {rule.parsed_by || "manual"} � {rule.id}
                   </small>
+                  {status && <small>{status}</small>}
                 </div>
                 <div className="row-actions">
                   <button
