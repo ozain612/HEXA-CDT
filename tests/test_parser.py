@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from backend.ai import Provider
-from backend.parser import parse_sentence
+from backend.parser import describe, parse_sentence
 from backend.rules import Rule
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +72,19 @@ def test_schema_accepts_continuous_and_position_limit():
     assert rule.max_open_positions == 1
     assert rule.exit is not None
     assert rule.exit.minutes == 30
+
+
+def test_schedule_description_states_count_amount_and_total():
+    rule = Rule.from_json(
+        {
+            "type": "schedule",
+            "symbol": "NVDA",
+            "schedule": {"interval_minutes": 1, "buy_count": 5},
+            "action": {"side": "buy", "notional_usd": 1},
+        }
+    )
+
+    assert describe(rule.to_json()) == "5 buys of $1 in NVDA, one per minute, total $5"
 
 
 def test_crypto_is_rejected():

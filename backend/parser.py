@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from backend.ai import AiError, Provider, chat
@@ -111,6 +112,10 @@ class ParseResult:
 
 def _clarify(question: str) -> ParseResult:
     return ParseResult("needs_clarification", question=question)
+
+
+def _money(value: Decimal) -> str:
+    return f"{value.normalize():f}"
 
 
 def _error(message: str) -> ParseResult:
@@ -281,12 +286,14 @@ def describe(rule: dict[str, Any]) -> str:
     action = rule["action"]
     if rule.get("type") == "schedule":
         schedule = rule["schedule"]
-        times = "time" if schedule["buy_count"] == 1 else "times"
-        unit = "minute" if schedule["interval_minutes"] == 1 else "minutes"
+        count = schedule["buy_count"]
+        interval = schedule["interval_minutes"]
+        amount = Decimal(str(action["notional_usd"]))
+        buys = "buy" if count == 1 else "buys"
+        cadence = "one per minute" if interval == 1 else f"one every {interval} minutes"
         return (
-            f"{action['side'].upper()} ${action['notional_usd']} of {rule['symbol']} "
-            f"every {schedule['interval_minutes']} {unit}, "
-            f"{schedule['buy_count']} {times}, starting now."
+            f"{count} {buys} of ${_money(amount)} in {rule['symbol']}, "
+            f"{cadence}, total ${_money(amount * count)}"
         )
     condition = rule["condition"]
     parts = [
