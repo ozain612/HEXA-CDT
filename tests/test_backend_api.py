@@ -190,6 +190,35 @@ def test_parse_confirm_and_raw_round_trip(client, tmp_path):
     assert "secret-key" not in activity
 
 
+def test_schedule_parse_and_confirm_keeps_count_and_total(client):
+    _mock_provider(
+        client,
+        {
+            "type": "schedule",
+            "symbol": "NVDA",
+            "asset_class": "stock",
+            "mode": "once",
+            "schedule": {"interval_minutes": 1, "buy_count": 5},
+            "action": {"side": "buy", "notional_usd": 1},
+        },
+    )
+
+    parsed = client.post(
+        "/api/parse",
+        json={"text": "Buy $1 of NVDA every minute for the next 5 minutes."},
+    ).json()
+    assert parsed["status"] == "ok"
+    assert parsed["line"] == "5 buys of $1 in NVDA, one per minute, total $5"
+
+    saved = client.post("/api/rules/confirm", json={"rule": parsed["rule"]}).json()
+    rule = saved["rules"][0]
+    assert rule["schedule"]["buy_count"] == 5
+    assert rule["schedule"]["buys_done"] == 0
+    assert rule["schedule"]["skipped"] == 0
+    assert rule["schedule"]["next_at"]
+    assert rule["schedule"]["expires_at"]
+
+
 def test_parse_rejects_missing_amount_and_asset_outside_box(client):
     _mock_provider(client, _nvda_rule(symbol="TSLA"))
 
