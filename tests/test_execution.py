@@ -300,6 +300,28 @@ def test_reject_marks_failed_without_submitting(tmp_path):
     assert "above the maximum order size" in json.dumps(activity.read())
 
 
+def test_schedule_order_activity_records_buy_number(tmp_path):
+    now = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
+    rule = _schedule_rule(now, count=2)
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    broker = FakeBroker()
+    executor = Executor(rules, pending, broker, activity, clock=lambda: now)
+
+    executor.execute(rule)
+    executor.execute(Rule.from_json(rules.load()[0]))
+
+    sent = [item for item in activity.read() if item["message"] == "order sent"]
+    filled = [item for item in activity.read() if item["message"] == "order filled"]
+    assert sent[0]["data"]["buy_number"] == 1
+    assert sent[0]["data"]["buy_count"] == 2
+    assert sent[1]["data"]["buy_number"] == 2
+    assert sent[1]["data"]["buy_count"] == 2
+    assert filled[0]["data"]["buy_number"] == 1
+    assert filled[1]["data"]["buy_number"] == 2
+
+
 def test_schedule_fill_advances_and_final_fill_completes(tmp_path):
     now = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
     rule = _schedule_rule(now, count=2)

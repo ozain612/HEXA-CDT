@@ -63,6 +63,7 @@ def _start_schedule(rule: dict[str, Any], now: datetime) -> dict[str, Any]:
     except (TypeError, ValueError):
         return data
     schedule["buys_done"] = 0
+    schedule["skipped"] = 0
     schedule["next_at"] = now.isoformat()
     schedule["expires_at"] = (now + timedelta(minutes=interval * count)).isoformat()
     data["schedule"] = schedule

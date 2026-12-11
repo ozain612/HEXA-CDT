@@ -152,6 +152,17 @@ class Executor:
         self.pending.add(request, datetime.now(UTC))
         return self._submit(request, quote_age)
 
+    def _schedule_progress(self, rule_id: str) -> dict[str, int]:
+        for item in self.rules.load():
+            if item.get("id") != rule_id or item.get("type") != "schedule":
+                continue
+            schedule = item.get("schedule") or {}
+            return {
+                "buy_number": int(schedule.get("buys_done", 0)) + 1,
+                "buy_count": int(schedule.get("buy_count", 0)),
+            }
+        return {}
+
     def _submit(
         self, request: OrderRequest, quote_age: float | None = None
     ) -> ExecutionResult:
@@ -171,6 +182,7 @@ class Executor:
                 "notional": str(request.notional),
                 "client_order_id": request.client_order_id,
                 "age_seconds": quote_age,
+                **self._schedule_progress(request.rule_id),
             },
         )
         return self._finish(request, order)
@@ -206,6 +218,7 @@ class Executor:
         return ExecutionResult(status="failed", reason=reason)
 
     def _finish(self, request: OrderRequest, order: BrokerOrder) -> ExecutionResult:
+        progress = self._schedule_progress(request.rule_id)
         if order.state == "filled":
             self._complete_rule(request.rule_id, order.order_id)
             self.activity.append(
@@ -222,6 +235,7 @@ class Executor:
                         if order.filled_avg_price is not None
                         else None
                     ),
+                    **progress,
                 },
             )
             self.pending.remove(request.client_order_id)
@@ -241,6 +255,7 @@ class Executor:
                     "client_order_id": request.client_order_id,
                     "order_id": order.order_id,
                     "reason": reason,
+                    **progress,
                 },
             )
             self.pending.remove(request.client_order_id)

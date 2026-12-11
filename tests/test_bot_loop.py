@@ -277,6 +277,49 @@ def test_schedule_buys_once_a_minute_and_stops_after_five(tmp_path):
     assert len({item.client_order_id for item in broker.requests}) == 5
 
 
+def test_schedule_skips_missed_slots_after_a_pause(tmp_path):
+    now = {"value": NOW}
+    loop, rules, activity, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(),
+        clock=lambda: now["value"],
+    )
+
+    loop.tick()
+    now["value"] += timedelta(minutes=3)
+    loop.tick()
+
+    saved = rules.load()[0]
+    assert len(broker.requests) == 2
+    assert saved["schedule"]["buys_done"] == 2
+    assert saved["schedule"]["skipped"] == 2
+    assert saved["schedule"]["next_at"] == (NOW + timedelta(minutes=4)).isoformat()
+    skipped = [
+        item for item in activity.read() if item["message"] == "schedule skipped"
+    ]
+    assert skipped[-1]["data"]["count"] == 2
+
+
+def test_schedule_expires_instead_of_buying_at_the_boundary(tmp_path):
+    now = {"value": NOW}
+    loop, rules, _, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(),
+        clock=lambda: now["value"],
+    )
+
+    loop.tick()
+    now["value"] += timedelta(minutes=5)
+    loop.tick()
+
+    saved = rules.load()[0]
+    assert len(broker.requests) == 1
+    assert saved["status"] == "failed"
+    assert saved["schedule"]["next_at"] is None
+
+
 def test_schedule_does_not_buy_before_its_next_time(tmp_path):
     now = {"value": NOW}
     loop, rules, _, broker = _setup(

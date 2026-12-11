@@ -143,6 +143,7 @@ class Schedule:
     interval_minutes: int
     buy_count: int
     buys_done: int = 0
+    skipped: int = 0
     next_at: str | None = None
     expires_at: str | None = None
 
@@ -263,13 +264,21 @@ class Rule:
                 raise ValueError("schedule is required")
             _reject_unknown(
                 schedule_data,
-                {"interval_minutes", "buy_count", "buys_done", "next_at", "expires_at"},
+                {
+                    "interval_minutes",
+                    "buy_count",
+                    "buys_done",
+                    "skipped",
+                    "next_at",
+                    "expires_at",
+                },
                 "schedule",
             )
             try:
                 interval_minutes = int(schedule_data.get("interval_minutes", 0))
                 buy_count = int(schedule_data.get("buy_count", 0))
                 buys_done = int(schedule_data.get("buys_done", 0))
+                skipped = int(schedule_data.get("skipped", 0))
             except (TypeError, ValueError) as error:
                 raise ValueError("schedule counts must be integers") from error
             if interval_minutes <= 0:
@@ -278,10 +287,13 @@ class Rule:
                 raise ValueError("buy_count must be positive")
             if not 0 <= buys_done <= buy_count:
                 raise ValueError("buys_done must be between 0 and buy_count")
+            if not 0 <= skipped <= buy_count:
+                raise ValueError("skipped must be between 0 and buy_count")
             schedule = Schedule(
                 interval_minutes=interval_minutes,
                 buy_count=buy_count,
                 buys_done=buys_done,
+                skipped=skipped,
                 next_at=_iso_or_none(schedule_data.get("next_at"), "next_at"),
                 expires_at=_iso_or_none(schedule_data.get("expires_at"), "expires_at"),
             )
@@ -377,6 +389,7 @@ class Rule:
                 "interval_minutes": self.schedule.interval_minutes,
                 "buy_count": self.schedule.buy_count,
                 "buys_done": self.schedule.buys_done,
+                "skipped": self.schedule.skipped,
                 "next_at": self.schedule.next_at,
                 "expires_at": self.schedule.expires_at,
             }

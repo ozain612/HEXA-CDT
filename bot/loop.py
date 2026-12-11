@@ -133,9 +133,33 @@ class BotLoop:
                     schedule = rule.schedule
                     next_at = _moment(schedule.next_at)
                     expires_at = _moment(schedule.expires_at)
-                if expires_at is not None and now > expires_at:
+                if expires_at is not None and now >= expires_at:
                     self._expire(rule)
                     continue
+                if next_at is not None and expires_at is not None:
+                    interval = timedelta(minutes=schedule.interval_minutes)
+                    if now >= next_at + interval:
+                        missed = int((now - next_at) / interval)
+                        data = rule.to_json()
+                        data["schedule"]["skipped"] = schedule.skipped + missed
+                        data["schedule"]["next_at"] = (
+                            next_at + interval * missed
+                        ).isoformat()
+                        self.rules.update(rule.id, data)
+                        self.activity.append(
+                            "rules",
+                            "schedule skipped",
+                            {
+                                "rule_id": rule.id,
+                                "symbol": rule.symbol,
+                                "count": missed,
+                                "skipped": data["schedule"]["skipped"],
+                                "buy_count": schedule.buy_count,
+                            },
+                        )
+                        rule = Rule.from_json(data)
+                        schedule = rule.schedule
+                        next_at = _moment(schedule.next_at)
                 if next_at is not None and now < next_at:
                     continue
                 if session_key(now, rule.asset_class) is None:

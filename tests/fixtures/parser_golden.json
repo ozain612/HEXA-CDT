@@ -253,6 +253,7 @@
             "interval_minutes": 1,
             "buy_count": 5,
             "buys_done": 0,
+            "skipped": 0,
             "next_at": null,
             "expires_at": null
           }
@@ -287,6 +288,7 @@
             "interval_minutes": 60,
             "buy_count": 3,
             "buys_done": 0,
+            "skipped": 0,
             "next_at": null,
             "expires_at": null
           }
@@ -321,6 +323,7 @@
             "interval_minutes": 1,
             "buy_count": 10,
             "buys_done": 0,
+            "skipped": 0,
             "next_at": null,
             "expires_at": null
           }
