@@ -165,7 +165,40 @@ def _balance_is_cash(lower: str) -> bool:
     return bool(re.search(size, lower) or re.search(gate, lower))
 
 
+SCHEDULE_PERIOD = re.compile(
+    r"\bevery\s+(?:\d+\s*)?(?:mins?|minutes?|hrs?|hours?|secs?|seconds?|days?)\b"
+)
+
+
+def _schedule_phrase(lower: str) -> bool:
+    period = SCHEDULE_PERIOD.pattern
+    around = r"[^.;]{0,120}"
+    return bool(
+        re.search(rf"\b(?:buy|sell)\b{around}{period}", lower)
+        or re.search(rf"{period}{around}\b(?:buy|sell)\b", lower)
+    )
+
+
 def _maybe_ask_before_ai(text: str, lower: str) -> ParseResult | None:
+    if _schedule_phrase(lower):
+        if re.search(r"\bsell\b", lower):
+            return _error(
+                "Sell schedules are not supported yet; nothing was saved."
+            )
+        if re.search(r"\b(?:secs?|seconds?)\b", lower):
+            return _error(
+                "Schedules faster than one minute are not supported yet; "
+                "nothing was saved."
+            )
+        if re.search(r"\bdays?\b", lower):
+            return _error(
+                "Schedules must be shorter than one day; nothing was saved."
+            )
+        if not re.search(r"\b(?:for\s+(?:the\s+)?next|times?)\b", lower):
+            return _clarify(
+                "How many times should it buy? Please give a count, for example "
+                "5; nothing was saved."
+            )
     if re.search(r"\b(?:account\s+value|total)\b", lower):
         return _clarify(
             "Do you mean cash or the total account value (equity)? "

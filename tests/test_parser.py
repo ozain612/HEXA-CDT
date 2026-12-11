@@ -74,6 +74,41 @@ def test_schema_accepts_continuous_and_position_limit():
     assert rule.exit.minutes == 30
 
 
+@pytest.mark.parametrize(
+    ("sentence", "status", "message"),
+    [
+        (
+            "buy 1 dollar NVDA stock every min",
+            "needs_clarification",
+            "How many times",
+        ),
+        (
+            "buy 1 dollar NVDA stock every second for the next 5 seconds",
+            "error",
+            "one minute",
+        ),
+        (
+            "buy 1 dollar NVDA stock every 3 days",
+            "error",
+            "shorter than one day",
+        ),
+        (
+            "sell 1 dollar NVDA stock every minute for the next 5 minutes",
+            "error",
+            "Sell schedules",
+        ),
+    ],
+)
+def test_schedule_guards_do_not_call_ai(sentence, status, message):
+    def caller(messages, response_format):
+        raise AssertionError("AI should not be called for an unsupported schedule")
+
+    result = parse_sentence(sentence, PROVIDER, [{"symbol": "NVDA"}], caller=caller)
+
+    assert result.status == status
+    assert message in (result.message or result.question)
+
+
 def test_schedule_description_states_count_amount_and_total():
     rule = Rule.from_json(
         {

@@ -260,6 +260,74 @@
       }
     },
     {
+      "name": "scheduled buys every hour",
+      "sentence": "buy 1 dollar NVDA stock every hour for the next 3 hours",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "schedule",
+          "mode": "once",
+          "symbol": "NVDA",
+          "asset_class": "stock",
+          "schedule": {
+            "interval_minutes": 60,
+            "buy_count": 3
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "type": "schedule",
+          "schedule": {
+            "interval_minutes": 60,
+            "buy_count": 3,
+            "buys_done": 0,
+            "next_at": null,
+            "expires_at": null
+          }
+        }
+      }
+    },
+    {
+      "name": "scheduled buys ten times",
+      "sentence": "buy 1 dollar NVDA stock every min 10 times",
+      "ai": {
+        "status": "ok",
+        "rule": {
+          "type": "schedule",
+          "mode": "once",
+          "symbol": "NVDA",
+          "asset_class": "stock",
+          "schedule": {
+            "interval_minutes": 1,
+            "buy_count": 10
+          },
+          "action": {
+            "side": "buy",
+            "notional_usd": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "ok",
+        "rule": {
+          "type": "schedule",
+          "schedule": {
+            "interval_minutes": 1,
+            "buy_count": 10,
+            "buys_done": 0,
+            "next_at": null,
+            "expires_at": null
+          }
+        }
+      }
+    },
+    {
       "name": "bad missing amount",
       "sentence": "Buy NVDA when it is 1% above its 5-minute average.",
       "ai": {
