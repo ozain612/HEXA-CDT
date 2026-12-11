@@ -91,6 +91,42 @@ def test_rule_with_a_second_order_fails(tmp_path):
     assert "r_0001" in checks["one order per rule"].detail
 
 
+def _schedule_events(count):
+    entries = [_entry(0, "bot started", "safety", {"state": "running"})]
+    for number in range(1, count + 1):
+        cid = f"tdprt-{number}"
+        entries.append(_sent(cid=cid, rule="r_0002"))
+        entries.append(_filled(cid=cid, rule="r_0002"))
+    return entries
+
+
+SCHEDULE_RULE = [
+    {
+        "id": "r_0002",
+        "type": "schedule",
+        "mode": "once",
+        "schedule": {"buy_count": 5},
+    }
+]
+
+
+def test_schedule_may_place_up_to_its_buy_count(tmp_path):
+    checks = _checks(
+        _setup(tmp_path, _schedule_events(3), rules=SCHEDULE_RULE)
+    )
+
+    assert checks["one order per rule"].ok is True
+
+
+def test_schedule_over_its_buy_count_fails(tmp_path):
+    checks = _checks(
+        _setup(tmp_path, _schedule_events(6), rules=SCHEDULE_RULE)
+    )
+
+    assert checks["one order per rule"].ok is False
+    assert "r_0002" in checks["one order per rule"].detail
+
+
 def test_unsettled_order_fails(tmp_path):
     entries = [
         _entry(0, "bot started", "safety", {"state": "running"}),

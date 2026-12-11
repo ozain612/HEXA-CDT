@@ -132,25 +132,46 @@ def _secret_values(path: Path) -> list[str]:
     return values
 
 
+def _order_limit(rule: dict[str, Any]) -> int:
+    if rule.get("type") == "schedule":
+        schedule = rule.get("schedule")
+        if isinstance(schedule, dict):
+            try:
+                return int(schedule.get("buy_count", 0))
+            except (TypeError, ValueError):
+                return 0
+        return 0
+    return 1 if rule.get("mode") == "once" else 0
+
+
 def check_one_order_per_rule(
     events: list[dict[str, Any]], rules: list[dict[str, Any]]
 ) -> Check:
     one_shot = [
         rule for rule in rules if isinstance(rule, dict) and rule.get("mode") == "once"
     ]
+    limits = {
+        str(rule.get("id")): _order_limit(rule)
+        for rule in rules
+        if isinstance(rule, dict)
+    }
     orders: dict[str, set[str]] = {}
     for entry in _sent(events):
         data = _data(entry)
         rule = _rule_id(entry)
         order = str(data.get("client_order_id") or "?")
         orders.setdefault(rule, set()).add(order)
-    bad = sorted(rule for rule, ids in orders.items() if len(ids) > 1)
+    bad = sorted(
+        rule
+        for rule, ids in orders.items()
+        if len(ids) > limits.get(rule, 0)
+    )
     detail = (
         f"{len(one_shot)} one-shot rule(s) on file, "
         f"{sum(len(ids) for ids in orders.values())} order(s) from {len(orders)} rule(s)"
     )
     if bad:
-        detail += "; more than one order: " + ", ".join(bad)
+        detail += "; more than the allowed orders: " + ", ".join(bad)
     return Check(CHECK_NAMES[0], not bad, detail)
 
 
