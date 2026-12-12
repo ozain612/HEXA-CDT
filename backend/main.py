@@ -1050,6 +1050,8 @@ def default_data_dir(env_file: str | None = None) -> Path:
         return Path(explicit)
     if env_file:
         return Path(env_file).resolve().parent / "TDPRT-data"
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "com.tdprt.desktop" / "TDPRT-data"
     candidates = [Path.cwd() / "TDPRT-data", Path(__file__).resolve().parent.parent / "TDPRT-data"]
     for candidate in candidates:
         try:

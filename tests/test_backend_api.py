@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.connections import AlpacaKeys, AlpacaKeyStore
-from backend.main import create_app
+from backend.main import create_app, default_data_dir
 from backend.rules import Rule
 
 TOKEN = "test-token"
@@ -34,6 +34,14 @@ def client(tmp_path, monkeypatch):
     with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as test_client:
         test_client.headers.update({"X-TDPRT-Token": TOKEN})
         yield test_client
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows app data path")
+def test_default_data_dir_uses_desktop_app_folder(monkeypatch, tmp_path):
+    monkeypatch.delenv("TDPRT_DATA_DIR", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    assert default_data_dir() == tmp_path / "com.tdprt.desktop" / "TDPRT-data"
 
 
 def test_guard_rejects_bad_host_origin_and_token(client):
