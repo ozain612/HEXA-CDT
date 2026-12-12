@@ -320,15 +320,18 @@ def check_keys(paths: Iterable[Path], secrets: list[str]) -> Check:
 
 
 def check_retry_ids(events: list[dict[str, Any]]) -> Check:
-    by_rule: dict[str, list[str]] = {}
+    by_send: dict[tuple[str, str], list[str]] = {}
     for entry in _sent(events):
-        order = str(_data(entry).get("client_order_id") or "?")
-        by_rule.setdefault(_rule_id(entry), []).append(order)
-    retries = sum(len(ids) - 1 for ids in by_rule.values())
+        data = _data(entry)
+        order = str(data.get("client_order_id") or "?")
+        buy_number = data.get("buy_number")
+        key = (_rule_id(entry), "" if buy_number is None else str(buy_number))
+        by_send.setdefault(key, []).append(order)
+    retries = sum(len(ids) - 1 for ids in by_send.values())
     bad = sorted(
-        rule for rule, ids in by_rule.items() if len(ids) > 1 and len(set(ids)) > 1
+        {rule for (rule, _), ids in by_send.items() if len(ids) > 1 and len(set(ids)) > 1}
     )
-    detail = f"{retries} retry(ies) across {len(by_rule)} rule(s) with orders"
+    detail = f"{retries} retry(ies) across {len(by_send)} send group(s)"
     if bad:
         detail += "; new id on retry: " + ", ".join(bad)
     return Check(CHECK_NAMES[6], not bad, detail)

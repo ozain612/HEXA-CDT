@@ -15,7 +15,7 @@ def _entry(minute, message, kind="orders", data=None):
     }
 
 
-def _sent(cid="tdprt-1", rule="r_0001", notional="5", age=1.0):
+def _sent(cid="tdprt-1", rule="r_0001", notional="5", age=1.0, buy_number=None):
     data = {
         "rule_id": rule,
         "symbol": "NVDA",
@@ -25,6 +25,8 @@ def _sent(cid="tdprt-1", rule="r_0001", notional="5", age=1.0):
     }
     if age is not None:
         data["age_seconds"] = age
+    if buy_number is not None:
+        data["buy_number"] = buy_number
     return _entry(1, "order sent", "orders", data)
 
 
@@ -95,7 +97,7 @@ def _schedule_events(count):
     entries = [_entry(0, "bot started", "safety", {"state": "running"})]
     for number in range(1, count + 1):
         cid = f"tdprt-{number}"
-        entries.append(_sent(cid=cid, rule="r_0002"))
+        entries.append(_sent(cid=cid, rule="r_0002", buy_number=number))
         entries.append(_filled(cid=cid, rule="r_0002"))
     return entries
 
@@ -231,6 +233,25 @@ def test_retry_with_a_new_client_order_id_fails(tmp_path):
     checks = _checks(_setup(tmp_path, entries))
 
     assert checks["retries reuse the client order id"].ok is False
+
+
+def test_schedule_buys_are_not_retries(tmp_path):
+    checks = _checks(_setup(tmp_path, _schedule_events(5), rules=SCHEDULE_RULE))
+
+    assert checks["retries reuse the client order id"].ok is True
+
+
+def test_schedule_retry_of_one_buy_with_a_new_id_fails(tmp_path):
+    entries = [
+        _entry(0, "bot started", "safety", {"state": "running"}),
+        _sent(cid="tdprt-1", rule="r_0002", buy_number=1),
+        _sent(cid="tdprt-2", rule="r_0002", buy_number=1),
+        _filled(cid="tdprt-2", rule="r_0002"),
+    ]
+    checks = _checks(_setup(tmp_path, entries, rules=SCHEDULE_RULE))
+
+    assert checks["retries reuse the client order id"].ok is False
+    assert "r_0002" in checks["retries reuse the client order id"].detail
 
 
 def test_retry_with_the_same_client_order_id_passes(tmp_path):
