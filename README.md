@@ -32,7 +32,7 @@ The name comes from the idea behind the next feature: a flat-six engine, where s
 - More rule types: scans, trailing stops, profit targets, rotations and timed schedules.
 - Research tabs: news-based recommendations and strategy replay.
 
-The full design is in [`cdmplanning.md`](./cdmplanning.md).
+The full design is in [`planning.md`](./planning.md).
 
 ## Run it
 
