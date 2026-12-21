@@ -28,6 +28,7 @@ class OrderRequest:
     rule_id: str
     symbol: str
     notional: Decimal
+    quantity: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,9 @@ class PendingOrderStore:
                 "rule_id": request.rule_id,
                 "symbol": request.symbol,
                 "notional": str(request.notional),
+                "quantity": (
+                    str(request.quantity) if request.quantity is not None else None
+                ),
                 "created_at": created_at.isoformat(),
             }
         )
@@ -101,6 +105,11 @@ class PendingOrderStore:
                 rule_id=str(item["rule_id"]),
                 symbol=str(item["symbol"]),
                 notional=Decimal(str(item["notional"])),
+                quantity=(
+                    Decimal(str(item["quantity"]))
+                    if item.get("quantity") is not None
+                    else None
+                ),
             )
             for item in self._records()
         ]
@@ -138,16 +147,28 @@ class Executor:
             results.append(self._settle(request))
         return results
 
-    def execute(self, rule: Rule, *, quote_age: float | None = None) -> ExecutionResult:
+    def execute(
+        self,
+        rule: Rule,
+        *,
+        quote_age: float | None = None,
+        estimated_notional: Decimal | None = None,
+    ) -> ExecutionResult:
         for request in self.pending.all():
             if request.rule_id == rule.id:
                 return self._settle(request, quote_age=quote_age, resubmit=True)
 
+        notional = rule.action.notional_usd
+        if notional is None:
+            notional = estimated_notional
+        if notional is None:
+            raise ValueError("a share order needs a price estimate")
         request = OrderRequest(
             client_order_id=self.id_factory(),
             rule_id=rule.id,
             symbol=rule.symbol,
-            notional=rule.action.notional_usd,
+            notional=notional,
+            quantity=rule.action.quantity_shares,
         )
         self.pending.add(request, datetime.now(UTC))
         return self._submit(request, quote_age)
@@ -180,6 +201,9 @@ class Executor:
                 "symbol": request.symbol,
                 "side": "buy",
                 "notional": str(request.notional),
+                "quantity": (
+                    str(request.quantity) if request.quantity is not None else None
+                ),
                 "client_order_id": request.client_order_id,
                 "age_seconds": quote_age,
                 **self._schedule_progress(request.rule_id),

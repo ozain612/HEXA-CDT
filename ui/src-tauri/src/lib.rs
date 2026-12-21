@@ -87,7 +87,7 @@ fn title_for(key: &str) -> String {
 
 fn window_title(keys: &[String]) -> String {
     match keys {
-        [] => "TDPRT".into(),
+        [] => "Hexa CDT".into(),
         [only] => title_for(only),
         many => format!("{} + {}", title_for(&many[0]), many.len() - 1),
     }
@@ -116,6 +116,19 @@ fn normalize_layout(mut layout: Layout) -> Layout {
         if let Some(keys) = layout.windows.get_mut(&label) {
             keys.retain(|key| is_workspace(key) && seen.insert(key.clone()));
         }
+    }
+    let mut overflow = Vec::new();
+    for (label, keys) in layout.windows.iter_mut() {
+        if label != MAIN && keys.len() > 1 {
+            overflow.extend(keys.split_off(1));
+        }
+    }
+    if !overflow.is_empty() {
+        layout
+            .windows
+            .entry(MAIN.to_string())
+            .or_default()
+            .extend(overflow);
     }
     let empties: Vec<String> = layout
         .windows
@@ -321,11 +334,15 @@ fn layout_text(layout: &Layout) -> String {
     lines.join("\n")
 }
 
+fn layout_from_text(text: &str) -> Layout {
+    parse_layout_text(text).unwrap_or_else(default_layout)
+}
+
 fn load_layout(app: &tauri::AppHandle) -> Layout {
     let Ok(text) = fs::read_to_string(layout_path(app)) else {
         return default_layout();
     };
-    parse_layout_text(&text).unwrap_or_else(default_layout)
+    layout_from_text(&text)
 }
 
 fn save_layout(app: &tauri::AppHandle, layout: &Layout) {
@@ -434,13 +451,21 @@ fn remove_empty_extras(layout: &mut Layout) {
     }
 }
 
-fn move_in_layout(layout: &mut Layout, workspace: &str, target: &str) {
+fn move_in_layout(layout: &mut Layout, workspace: &str, target: &str) -> bool {
+    if target != MAIN {
+        if let Some(keys) = layout.windows.get(target) {
+            if !keys.is_empty() && !keys.iter().any(|key| key == workspace) {
+                return false;
+            }
+        }
+    }
     remove_from_layout(layout, workspace);
     let keys = layout.windows.entry(target.to_string()).or_default();
     if !keys.iter().any(|key| key == workspace) {
         keys.push(workspace.to_string());
     }
     remove_empty_extras(layout);
+    true
 }
 
 fn close_in_layout(layout: &mut Layout, workspace: &str) {
@@ -515,7 +540,9 @@ async fn move_workspace(
     {
         let state = app.state::<AppState>();
         let mut layout = state.layout.lock().unwrap();
-        move_in_layout(&mut layout, &workspace, &target);
+        if !move_in_layout(&mut layout, &workspace, &target) {
+            return Err("extra windows hold one sub window".into());
+        }
     }
 
     ensure_windows(&app);
@@ -649,6 +676,12 @@ fn set_menu_collapsed(app: tauri::AppHandle, collapsed: bool) -> Result<(), Stri
 }
 
 #[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    kill_backend(&app);
+    app.restart();
+}
+
+#[tauri::command]
 fn reset_layout(app: tauri::AppHandle) -> Result<(), String> {
     {
         let state = app.state::<AppState>();
@@ -729,6 +762,7 @@ pub fn run() {
             set_command_width,
             set_menu_collapsed,
             reset_layout,
+            restart_app,
             latency_log
         ])
         .setup(|app| {
@@ -812,7 +846,7 @@ pub fn run() {
 
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("TDPRT")
+                .tooltip("Hexa CDT")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_all_windows(app),
@@ -927,13 +961,23 @@ mod tests {
     #[test]
     fn moving_moves_without_duplicating() {
         let mut layout = default_layout();
-        move_in_layout(&mut layout, "rules", "extra-1");
+        assert!(move_in_layout(&mut layout, "rules", "extra-1"));
         assert_eq!(locations(&layout, "rules"), vec!["extra-1"]);
         assert!(!layout.windows[MAIN].contains(&"rules".to_string()));
 
-        move_in_layout(&mut layout, "rules", MAIN);
+        assert!(move_in_layout(&mut layout, "rules", MAIN));
         assert_eq!(locations(&layout, "rules"), vec![MAIN]);
         assert!(!layout.windows.contains_key("extra-1"));
+    }
+
+    #[test]
+    fn extra_window_holds_one_workspace() {
+        let mut layout = default_layout();
+        assert!(move_in_layout(&mut layout, "rules", "extra-1"));
+        assert!(!move_in_layout(&mut layout, "activity", "extra-1"));
+
+        assert_eq!(layout.windows["extra-1"], vec!["rules"]);
+        assert_eq!(locations(&layout, "activity"), vec![MAIN]);
     }
 
     #[test]
@@ -968,7 +1012,7 @@ mod tests {
             layout
                 .windows
                 .iter()
-                .all(|(label, keys)| label == MAIN || !keys.is_empty())
+                .all(|(label, keys)| label == MAIN || keys.len() == 1)
         );
         assert_eq!(locations(&layout, "rules"), vec![MAIN]);
         assert!(locations(&layout, "assets").is_empty());
@@ -1059,5 +1103,40 @@ mod tests {
         assert_eq!(layout.windows[MAIN], vec!["rules", "activity"]);
         assert_eq!(layout.windows["extra-1"], vec!["assets"]);
         assert_eq!(locations(&layout, "rules"), vec![MAIN]);
+    }
+
+    #[test]
+    fn normalize_layout_splits_multi_workspace_extra_windows() {
+        let mut layout = Layout::default();
+        layout
+            .windows
+            .insert(MAIN.to_string(), vec!["assets".into()]);
+        layout.windows.insert(
+            "extra-1".to_string(),
+            vec!["rules".into(), "activity".into()],
+        );
+
+        let layout = normalize_layout(layout);
+
+        assert_eq!(layout.windows["extra-1"], vec!["rules"]);
+        assert_eq!(layout.windows[MAIN], vec!["assets", "activity"]);
+    }
+
+    #[test]
+    fn old_layout_file_loads_without_new_fields() {
+        let layout = layout_from_text("main=rules,activity\nextra-1=assets");
+
+        assert_eq!(layout.windows[MAIN], vec!["rules", "activity"]);
+        assert_eq!(layout.windows["extra-1"], vec!["assets"]);
+        assert_eq!(layout.command_width, DEFAULT_COMMAND_WIDTH);
+        assert!(!layout.menu_collapsed);
+    }
+
+    #[test]
+    fn corrupt_layout_file_falls_back_to_default() {
+        let layout = layout_from_text("this is not a layout");
+
+        assert_eq!(layout.windows.len(), 1);
+        assert_eq!(layout.windows[MAIN], vec!["rules", "activity"]);
     }
 }

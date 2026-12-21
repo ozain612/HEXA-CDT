@@ -55,14 +55,19 @@ class AlpacaBroker:
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
 
+        amount = (
+            {"qty": float(request.quantity)}
+            if request.quantity is not None
+            else {"notional": float(request.notional)}
+        )
         try:
             order = self.client.submit_order(
                 MarketOrderRequest(
                     symbol=request.symbol,
-                    notional=float(request.notional),
                     side=OrderSide.BUY,
                     time_in_force=TimeInForce.DAY,
                     client_order_id=request.client_order_id,
+                    **amount,
                 )
             )
         except Exception as error:  # noqa: BLE001 - retried with the same client ID

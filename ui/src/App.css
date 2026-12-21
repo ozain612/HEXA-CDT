@@ -177,17 +177,142 @@ button:disabled {
   width: 100%;
   padding: 6px 8px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   text-align: left;
 }
 
-.menu-entry[aria-pressed="true"] {
+.menu-entry:hover {
+  background: var(--button-hover);
+}
+
+.menu-entry.open {
+  font-weight: 500;
+}
+
+.menu-entry.active {
+  color: var(--accent);
+  background: var(--button-hover);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.menu-icon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.menu-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.menu-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: var(--bg);
+  background: var(--warn);
+  font-size: 10px;
   font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.menu-badge.error {
+  color: #ffffff;
+  background: var(--error);
+}
+
+.menu-badge-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--error);
+}
+
+.open-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .window-marker {
-  margin-left: auto;
   color: var(--warn);
+  font-size: 12px;
+}
+
+.left-menu.collapsed .menu-group-title,
+.left-menu.collapsed .menu-label {
+  display: none;
+}
+
+.left-menu.collapsed .menu-entry {
+  position: relative;
+  justify-content: center;
+  padding: 6px 4px;
+}
+
+.left-menu.collapsed .menu-status {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.left-menu.collapsed .window-marker {
+  font-size: 10px;
+}
+
+.workspace-context {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.workspace-context button {
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+}
+
+.workspace-context button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--button-hover);
+}
+
+.workspace-context button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.workspace-context-label {
+  padding: 4px 9px 2px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .work-area {
@@ -202,6 +327,10 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.work-area .dv-tabs-and-actions-container {
+  display: none;
 }
 
 .work-area .dv-resize-container:focus-within {

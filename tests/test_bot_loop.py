@@ -215,6 +215,37 @@ def test_max_order_size_marks_failed_without_submitting(tmp_path):
     assert "above the maximum order size" in reasons
 
 
+def test_max_order_size_uses_the_share_estimate(tmp_path):
+    loop, rules, _, broker = _setup(
+        tmp_path,
+        FakeMarket(price=300),
+        rule=_rule(action={"side": "buy", "quantity_shares": 2}),
+        limits=SafetyLimits(max_order_size=Decimal("500")),
+    )
+
+    loop.tick()
+
+    assert broker.requests == []
+    assert rules.load()[0]["status"] == "failed"
+
+
+def test_share_order_sends_quantity_and_keeps_the_estimate(tmp_path):
+    loop, rules, _, broker = _setup(
+        tmp_path,
+        FakeMarket(price=249),
+        rule=_rule(action={"side": "buy", "quantity_shares": 2}),
+        limits=SafetyLimits(max_order_size=Decimal("500")),
+    )
+
+    loop.tick()
+
+    assert len(broker.requests) == 1
+    request = broker.requests[0]
+    assert request.quantity == Decimal("2")
+    assert request.notional == Decimal("498")
+    assert rules.load()[0]["status"] == "executed"
+
+
 def test_missing_account_data_blocks_a_buy_and_logs_waiting_once(tmp_path):
     loop, rules, activity, broker = _setup(
         tmp_path, FakeMarket(), account=lambda: False
@@ -316,8 +347,9 @@ def test_schedule_expires_instead_of_buying_at_the_boundary(tmp_path):
 
     saved = rules.load()[0]
     assert len(broker.requests) == 1
-    assert saved["status"] == "failed"
+    assert saved["status"] == "expired"
     assert saved["schedule"]["next_at"] is None
+    assert saved["schedule"]["skipped"] == 4
 
 
 def test_schedule_does_not_buy_before_its_next_time(tmp_path):
@@ -337,7 +369,7 @@ def test_schedule_does_not_buy_before_its_next_time(tmp_path):
     assert rules.load()[0]["schedule"]["buys_done"] == 1
 
 
-def test_expired_schedule_fails_without_catching_up(tmp_path):
+def test_expired_schedule_never_catches_up(tmp_path):
     now = {"value": NOW}
     loop, rules, activity, broker = _setup(
         tmp_path,
@@ -351,8 +383,30 @@ def test_expired_schedule_fails_without_catching_up(tmp_path):
     loop.tick()
 
     assert len(broker.requests) == 1
-    assert rules.load()[0]["status"] == "failed"
+    saved = rules.load()[0]
+    assert saved["status"] == "expired"
+    assert saved["schedule"]["skipped"] == 4
     assert "schedule expired" in [item["message"] for item in activity.read()]
+
+
+def test_schedule_expired_while_the_app_was_closed_never_buys(tmp_path):
+    loop, rules, activity, broker = _setup(
+        tmp_path,
+        FakeMarket(),
+        rule=_schedule_rule(now=NOW - timedelta(minutes=6)),
+    )
+
+    loop.tick()
+
+    assert broker.requests == []
+    saved = rules.load()[0]
+    assert saved["status"] == "expired"
+    assert saved["schedule"]["buys_done"] == 0
+    assert saved["schedule"]["skipped"] == 5
+    messages = [item for item in activity.read() if item["kind"] == "rules"]
+    skipped = [item for item in messages if item["message"] == "schedule skipped"]
+    assert skipped[-1]["data"]["count"] == 5
+    assert "schedule expired" in [item["message"] for item in messages]
 
 
 def test_schedule_waits_when_the_market_is_closed(tmp_path):

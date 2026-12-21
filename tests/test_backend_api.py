@@ -227,6 +227,144 @@ def test_schedule_parse_and_confirm_keeps_count_and_total(client):
     assert rule["schedule"]["expires_at"]
 
 
+def test_share_parse_line_uses_the_current_price(client):
+    _mock_provider(
+        client,
+        {
+            "type": "trigger",
+            "symbol": "NVDA",
+            "asset_class": "stock",
+            "mode": "once",
+            "condition": {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "quantity_shares": 1},
+        },
+    )
+    client.app.state.market = SimpleNamespace(
+        quote=lambda symbol: {"price": 130.0}
+    )
+
+    parsed = client.post(
+        "/api/parse",
+        json={
+            "text": (
+                "Buy 1 NVIDIA stock if the price is 1% above the 5 minute average."
+            )
+        },
+    ).json()
+
+    assert parsed["status"] == "ok"
+    assert parsed["line"] == (
+        "1 share of NVDA, about $130, when price is 1% above its 5-minute "
+        "average, once."
+    )
+
+
+def test_parse_says_estimate_and_max_check_are_unavailable_without_a_price(client):
+    client.put("/api/settings", json={"max_order_size": "500"})
+    _mock_provider(
+        client,
+        {
+            "type": "trigger",
+            "symbol": "NVDA",
+            "asset_class": "stock",
+            "mode": "once",
+            "condition": {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "quantity_shares": 2},
+        },
+    )
+
+    parsed = client.post(
+        "/api/parse",
+        json={
+            "text": (
+                "Buy 2 shares of NVDA if the price is 1% above the 5 minute average."
+            )
+        },
+    ).json()
+
+    assert parsed["status"] == "ok"
+    assert "estimate unavailable" in parsed["line"]
+    assert "not checked" in parsed["warning"]
+    assert "estimate unavailable" in parsed["warning"]
+
+
+def test_parse_share_max_warning_says_it_used_an_estimate(client):
+    client.put("/api/settings", json={"max_order_size": "500"})
+    _mock_provider(
+        client,
+        {
+            "type": "trigger",
+            "symbol": "NVDA",
+            "asset_class": "stock",
+            "mode": "once",
+            "condition": {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "quantity_shares": 2},
+        },
+    )
+    client.app.state.market = SimpleNamespace(
+        quote=lambda symbol: {"price": 400.0}
+    )
+
+    parsed = client.post(
+        "/api/parse",
+        json={
+            "text": (
+                "Buy 2 shares of NVDA if the price is 1% above the 5 minute average."
+            )
+        },
+    ).json()
+
+    assert parsed["status"] == "ok"
+    assert "maximum order size" in parsed["warning"]
+    assert "estimated price" in parsed["warning"]
+
+
+def test_parse_warns_when_a_buy_is_above_the_maximum_order_size(client):
+    client.put("/api/settings", json={"max_order_size": "500"})
+    _mock_provider(
+        client,
+        {
+            "type": "trigger",
+            "symbol": "NVDA",
+            "asset_class": "stock",
+            "mode": "once",
+            "condition": {
+                "compare": "current_price",
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "notional_usd": 600},
+        },
+    )
+
+    parsed = client.post(
+        "/api/parse",
+        json={
+            "text": "Buy $600 of NVDA if the price is 1% above the 5 minute average"
+        },
+    ).json()
+
+    assert parsed["status"] == "ok"
+    assert "maximum order size" in parsed["warning"]
+    assert "$500" in parsed["warning"]
+
+
 def test_parse_rejects_missing_amount_and_asset_outside_box(client):
     _mock_provider(client, _nvda_rule(symbol="TSLA"))
 

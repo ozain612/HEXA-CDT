@@ -121,6 +121,85 @@ def test_trigger_rule_ignores_bars_from_another_session():
     assert decision.average == Decimal("100")
 
 
+def window_rule(start, end, pct=1, direction=None) -> Rule:
+    condition = {
+        "against": "avg_price_window",
+        "window_start_minutes_ago": start,
+        "window_end_minutes_ago": end,
+        "min_increase_pct": pct,
+    }
+    if direction is not None:
+        condition["direction"] = direction
+    return Rule.from_json(
+        {
+            "type": "trigger",
+            "symbol": "NVDA",
+            "condition": condition,
+            "action": {"side": "buy", "notional_usd": 100},
+        }
+    )
+
+
+def test_window_start_and_end_use_only_bars_between_them():
+    rule = window_rule(45, 15)
+    bars = [
+        bar(5, 10, minute, "999") for minute in range(0, 15)
+    ] + [
+        bar(5, 10, minute, "100") for minute in range(15, 45)
+    ] + [
+        bar(5, 10, minute, "999") for minute in range(45, 60)
+    ]
+    now = datetime(2026, 1, 5, 11, 0, tzinfo=ET)
+
+    decision = evaluate_rule(rule, bars, now, current_price=Decimal("102"))
+
+    assert decision.signal is True
+    assert decision.average == Decimal("100")
+    assert decision.bars_used == 30
+    assert decision.expected_bars == 30
+
+
+def test_window_start_and_end_need_half_the_bars():
+    rule = window_rule(45, 15)
+    bars = [bar(5, 10, minute, "100") for minute in range(15, 29)]
+    now = datetime(2026, 1, 5, 11, 0, tzinfo=ET)
+
+    decision = evaluate_rule(rule, bars, now, current_price=Decimal("102"))
+
+    assert decision.signal is False
+    assert decision.reason == "not enough data"
+    assert decision.bars_used == 14
+    assert decision.expected_bars == 30
+
+
+def test_below_direction_triggers_on_a_drop_below_the_window_average():
+    rule = window_rule(45, 15, pct=1, direction="below")
+    bars = [bar(5, 10, minute, "100") for minute in range(15, 45)]
+    now = datetime(2026, 1, 5, 11, 0, tzinfo=ET)
+
+    below = evaluate_rule(rule, bars, now, current_price=Decimal("99"))
+    above = evaluate_rule(rule, bars, now, current_price=Decimal("101"))
+
+    assert below.signal is True
+    assert below.reason is None
+    assert above.signal is False
+    assert above.reason == "condition not met"
+
+
+def test_window_crossing_the_session_open_waits():
+    rule = window_rule(45, 15)
+    bars = [bar(5, 8, minute, "100") for minute in range(55, 60)]
+    bars += [bar(5, 9, minute, "100") for minute in range(0, 25)]
+    now = datetime(2026, 1, 5, 9, 40, tzinfo=ET)
+
+    decision = evaluate_rule(rule, bars, now, current_price=Decimal("102"))
+
+    assert decision.signal is False
+    assert decision.reason == "not enough data"
+    assert decision.bars_used == 0
+    assert decision.expected_bars == 30
+
+
 def test_trigger_rule_waits_when_market_is_closed():
     rule = load_rule()
     decision = evaluate_rule(

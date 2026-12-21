@@ -127,6 +127,35 @@ def test_pending_order_is_on_disk_before_submit(tmp_path):
     assert "b-1" in logged
 
 
+def test_share_order_keeps_its_quantity_and_price_estimate(tmp_path):
+    rule = Rule.from_json(
+        {
+            "id": "r_0001",
+            "type": "trigger",
+            "symbol": "NVDA",
+            "condition": {
+                "against": "avg_price_window",
+                "window_minutes": 5,
+                "min_increase_pct": 1,
+            },
+            "action": {"side": "buy", "quantity_shares": 2},
+        }
+    )
+    rules = _rules(tmp_path, rule)
+    pending = PendingOrderStore(tmp_path / "pending_orders.json")
+    activity = ActivityLog(tmp_path / "activity.jsonl")
+    broker = FakeBroker()
+
+    Executor(rules, pending, broker, activity).execute(
+        rule, estimated_notional=Decimal("300")
+    )
+
+    assert len(broker.requests) == 1
+    assert broker.requests[0].quantity == Decimal("2")
+    assert broker.requests[0].notional == Decimal("300")
+    assert pending.all() == []
+
+
 def test_retry_reuses_same_client_order_id(tmp_path):
     rule = _rule()
     rules = _rules(tmp_path, rule)

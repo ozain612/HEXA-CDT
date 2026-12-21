@@ -203,7 +203,9 @@ class BotLoop:
             self._waiting.discard(rule.id)
 
             if rule.type == "trigger" and rule.condition is not None:
-                bars = self.market.bars(rule.symbol, rule.condition.window_minutes)
+                bars = self.market.bars(
+                    rule.symbol, rule.condition.window_start_minutes_ago
+                )
                 decision = evaluate_rule(rule, bars, now, Decimal(str(price)))
                 if not decision.signal:
                     self._account_waiting.discard(rule.id)
@@ -221,24 +223,55 @@ class BotLoop:
                 continue
             self._account_waiting.discard(rule.id)
 
-            allowed, reason = evaluate_order("buy", rule.action.notional_usd, limits)
+            notional = rule.action.notional_at(Decimal(str(price)))
+            allowed, reason = evaluate_order("buy", notional, limits)
             if not allowed:
                 self.executor.reject(rule, reason or "blocked by the safety limits")
                 continue
 
-            result.executed.append(self.executor.execute(rule, quote_age=age))
+            result.executed.append(
+                self.executor.execute(
+                    rule, quote_age=age, estimated_notional=notional
+                )
+            )
         return result
 
     def _expire(self, rule: Rule) -> None:
+        schedule = rule.schedule
+        if schedule is None:
+            return
+        remaining = max(
+            0, schedule.buy_count - schedule.buys_done - schedule.skipped
+        )
+        if remaining:
+            data = rule.to_json()
+            data["schedule"]["skipped"] = schedule.skipped + remaining
+            self.rules.update(rule.id, data)
+            self.activity.append(
+                "rules",
+                "schedule skipped",
+                {
+                    "rule_id": rule.id,
+                    "symbol": rule.symbol,
+                    "count": remaining,
+                    "skipped": data["schedule"]["skipped"],
+                    "buy_count": schedule.buy_count,
+                },
+            )
         data = rule.to_json()
-        data["status"] = "failed"
+        data["status"] = "expired"
         data["executed_at"] = None
         data["schedule"]["next_at"] = None
+        data["schedule"]["skipped"] = schedule.skipped + remaining
         self.rules.update(rule.id, data)
         self.activity.append(
             "rules",
             "schedule expired",
-            {"rule_id": rule.id, "symbol": rule.symbol},
+            {
+                "rule_id": rule.id,
+                "symbol": rule.symbol,
+                "skipped": data["schedule"]["skipped"],
+            },
         )
         self._waiting.discard(rule.id)
         self._account_waiting.discard(rule.id)

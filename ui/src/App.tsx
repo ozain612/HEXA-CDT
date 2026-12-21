@@ -8,8 +8,8 @@
 } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { getAllWindows, getCurrentWindow } from "@tauri-apps/api/window";
+import { emit, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   DockviewReact,
   themeDark,
@@ -27,7 +27,13 @@ import {
 } from "lightweight-charts";
 import "./App.css";
 import { nextCandle, type Candle } from "./candle";
-import { scheduleStatus } from "./ruleStatus";
+import {
+  MENU_BADGE_PATHS,
+  countToday,
+  getStaleAssets,
+  publishStaleAssets,
+  subscribeStaleAssets,
+} from "./menuBadges";
 
 type WorkspaceKey =
   | "assets"
@@ -50,6 +56,7 @@ type Actions = {
   close: (workspace: WorkspaceKey) => void;
   focus: (workspace: WorkspaceKey) => void;
   reset: () => void;
+  restart: () => void;
   ejectCommand: () => void;
   restoreCommand: () => void;
   focusCommand: () => void;
@@ -124,6 +131,8 @@ type ShellContextValue = { layout: Layout; actions: Actions; label: string };
 
 const MAIN = "main";
 const DOCK_STATE_PREFIX = "tdprt-dockview:";
+const FOCUS_WORKSPACE_EVENT = "tdprt:focus-workspace";
+const STALE_ASSETS_EVENT = "tdprt:stale-assets";
 
 const WORKSPACES: {
   key: WorkspaceKey;
@@ -476,7 +485,13 @@ type RuleRecord = {
   parsed_by?: string | null;
   max_open_positions?: number | null;
   exit?: { type: string; minutes: number } | null;
-  condition?: { window_minutes: number; min_increase_pct: string | number } | null;
+  condition?: {
+    window_minutes?: number;
+    window_start_minutes_ago?: number;
+    window_end_minutes_ago?: number;
+    min_increase_pct: string | number;
+    direction?: "above" | "below";
+  } | null;
   schedule?: {
     interval_minutes: number;
     buy_count: number;
@@ -485,7 +500,11 @@ type RuleRecord = {
     next_at?: string | null;
     expires_at?: string | null;
   } | null;
-  action: { side: string; notional_usd: string | number };
+  action: {
+    side: string;
+    notional_usd?: string | number;
+    quantity_shares?: string | number;
+  };
 };
 
 type ParseReply = {
@@ -494,6 +513,7 @@ type ParseReply = {
   message: string;
   rule: RuleRecord | null;
   line: string;
+  warning?: string;
 };
 
 type AssetRecord = { symbol: string; asset_class: string };
@@ -548,19 +568,28 @@ type AlpacaReply = {
 };
 
 function RulePreview({ rule, line }: { rule: RuleRecord; line: string }) {
+  const condition = rule.condition;
+  const window = condition
+    ? condition.window_end_minutes_ago
+      ? `${condition.window_start_minutes_ago} to ${condition.window_end_minutes_ago}m`
+      : `${condition.window_minutes}m`
+    : "";
   const detail =
     rule.type === "schedule" && rule.schedule
       ? `every ${rule.schedule.interval_minutes}m \u00b7 ${rule.schedule.buy_count} buys`
-      : rule.condition
-        ? `window ${rule.condition.window_minutes}m \u00b7 ${rule.condition.min_increase_pct}% \u00b7 ${rule.mode}`
+      : condition
+        ? `window ${window} \u00b7 ${condition.min_increase_pct}% ${condition.direction ?? "above"} \u00b7 ${rule.mode}`
         : rule.mode;
+  const quantity = rule.action.quantity_shares;
+  const amount =
+    quantity !== undefined
+      ? `${quantity} ${Number(quantity) === 1 ? "share" : "shares"}`
+      : `$${rule.action.notional_usd}`;
   return (
     <div className="rule-preview">
       <strong>{line || rule.text}</strong>
       <span>
-        {rule.action.side.toUpperCase()} ${rule.action.notional_usd} {rule.symbol}
-        {" \u00b7 "}
-        {detail}
+        {rule.action.side.toUpperCase()} {amount} {rule.symbol} \u00b7 {detail}
       </span>
     </div>
   );
@@ -648,6 +677,7 @@ function CommandForm({ compact = false }: { compact?: boolean }) {
           Clear
         </button>
       </div>
+      {busy && <p className="muted" aria-live="polite">Working...</p>}
       {saved && <p className="ok">{saved}</p>}
       {error && <p className="error">{error}</p>}
       {result?.status === "needs_clarification" && (
@@ -658,6 +688,7 @@ function CommandForm({ compact = false }: { compact?: boolean }) {
         <div className="confirm-box">
           <p>Save this rule? The old rules keep running until you confirm.</p>
           <RulePreview rule={result.rule} line={result.line} />
+          {result.warning && <p className="question">{result.warning}</p>}
           <div className="command-buttons">
             <button type="button" disabled={busy} onClick={() => void confirm()}>
               Save rule
@@ -675,9 +706,12 @@ function CommandForm({ compact = false }: { compact?: boolean }) {
 function PreviewChart({ symbol }: { symbol: string }) {
   const box = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!box.current) return;
+    setError("");
+    setLoading(true);
     const chart = createChart(box.current, {
       autoSize: true,
       layout: {
@@ -698,6 +732,7 @@ function PreviewChart({ symbol }: { symbol: string }) {
     }>(`/api/market/bars/${encodeURIComponent(symbol)}?minutes=30`)
       .then((data) => {
         if (!alive) return;
+        setLoading(false);
         series.setData(
           data.bars
             .filter((bar) => bar.start)
@@ -712,6 +747,8 @@ function PreviewChart({ symbol }: { symbol: string }) {
         chart.timeScale().fitContent();
       })
       .catch((reason) => {
+        if (!alive) return;
+        setLoading(false);
         setError(reason instanceof Error ? reason.message : "bars failed");
       });
     return () => {
@@ -722,6 +759,7 @@ function PreviewChart({ symbol }: { symbol: string }) {
 
   return (
     <div className="asset-preview">
+      {loading && <p className="muted" aria-live="polite">Loading chart...</p>}
       {error && <p className="error">{error}</p>}
       <div
         className="chart-box asset-preview-box"
@@ -740,6 +778,7 @@ function AssetsPanel() {
   const [assetClass, setAssetClass] = useState("stock");
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
 
   const loadRows = async () => {
     try {
@@ -748,6 +787,9 @@ function AssetsPanel() {
       );
       setRows(data.rows);
       setMarket(data.market);
+      const stale = data.rows.filter((row) => row.stale).length;
+      publishStaleAssets(stale);
+      void emit(STALE_ASSETS_EVENT, stale);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "asset rows failed");
     }
@@ -771,6 +813,7 @@ function AssetsPanel() {
 
   const add = async () => {
     setError("");
+    setBusy("Adding asset...");
     try {
       const data = await apiJson<{ assets: AssetRecord[] }>("/api/assets", {
         method: "POST",
@@ -782,10 +825,13 @@ function AssetsPanel() {
       await loadRows();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "add failed");
+    } finally {
+      setBusy("");
     }
   };
 
   const remove = async (item: string) => {
+    setBusy(`Removing ${item}...`);
     try {
       const data = await apiJson<{ assets: AssetRecord[] }>(
         `/api/assets/${encodeURIComponent(item)}`,
@@ -796,6 +842,8 @@ function AssetsPanel() {
       await loadRows();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "remove failed");
+    } finally {
+      setBusy("");
     }
   };
 
@@ -818,10 +866,11 @@ function AssetsPanel() {
         <select value={assetClass} onChange={(event) => setAssetClass(event.target.value)}>
           <option value="stock">Stock</option>
         </select>
-        <button type="button" disabled={!symbol.trim()} onClick={() => void add()}>
+        <button type="button" disabled={!symbol.trim() || !!busy} onClick={() => void add()}>
           Add asset
         </button>
       </div>
+      {busy && <p className="muted" aria-live="polite">{busy}</p>}
       {error && <p className="error">{error}</p>}
       {banner && <p className="banner">{banner}</p>}
       {assets.length === 0 ? (
@@ -923,9 +972,11 @@ function RulesPanel() {
   const { layout, actions, label } = useShell();
   const [rules, setRules] = useState<RuleRecord[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState<{ rule: RuleRecord; line: string } | null>(
-    null,
-  );
+  const [pending, setPending] = useState<{
+    rule: RuleRecord;
+    line: string;
+    warning?: string;
+  } | null>(null);
   const [newText, setNewText] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -960,7 +1011,7 @@ function RulesPanel() {
         body: JSON.stringify({ text, rule_id: ruleId }),
       });
       if (data.status === "ok" && data.rule) {
-        setPending({ rule: data.rule, line: data.line });
+        setPending({ rule: data.rule, line: data.line, warning: data.warning });
       } else {
         setError(data.question || data.message || "could not parse");
       }
@@ -991,16 +1042,20 @@ function RulesPanel() {
   };
 
   const remove = async (ruleId: string) => {
+    setBusy(true);
     try {
       await apiJson(`/api/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "delete failed");
+    } finally {
+      setBusy(false);
     }
   };
 
   const rearm = async (rule: RuleRecord, confirm = false) => {
     setError("");
+    setBusy(true);
     try {
       const response = await backendFetch(
         `/api/rules/${encodeURIComponent(rule.id)}/rearm`,
@@ -1024,6 +1079,8 @@ function RulesPanel() {
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "re-arm failed");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1053,11 +1110,13 @@ function RulesPanel() {
           Parse new rule
         </button>
       </div>
+      {busy && <p className="muted" aria-live="polite">Working...</p>}
       {error && <p className="error">{error}</p>}
       {pending && (
         <div className="confirm-box">
           <p>Only this changed line will replace the old rule after you confirm.</p>
           <RulePreview rule={pending.rule} line={pending.line} />
+          {pending.warning && <p className="question">{pending.warning}</p>}
           <div className="command-buttons">
             <button type="button" disabled={busy} onClick={() => void confirm()}>
               Confirm
@@ -1076,7 +1135,6 @@ function RulesPanel() {
             const original = rule.text || rule.line || "";
             const draft = drafts[rule.id] ?? original;
             const changed = draft !== original;
-            const status = scheduleStatus(rule);
             return (
               <li
                 key={rule.id}
@@ -1103,9 +1161,8 @@ function RulesPanel() {
                     }
                   />
                   <small>
-                    {rule.status} � {rule.parsed_by || "manual"} � {rule.id}
+                    {rule.status} · {rule.parsed_by || "manual"} · {rule.id}
                   </small>
-                  {status && <small>{status}</small>}
                 </div>
                 <div className="row-actions">
                   <button
@@ -1146,6 +1203,7 @@ function ActivityPanel() {
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const load = async () => {
     setBusy(true);
@@ -1186,6 +1244,7 @@ function ActivityPanel() {
   }, [kind, rule, symbol, text]);
 
   const exportAs = async (format: "csv" | "json") => {
+    setExporting(true);
     try {
       const params = new URLSearchParams({ format });
       if (kind) params.set("kind", kind);
@@ -1202,6 +1261,8 @@ function ActivityPanel() {
       URL.revokeObjectURL(url);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "export failed");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -1242,13 +1303,14 @@ function ActivityPanel() {
         <button type="button" disabled={busy} onClick={() => void load()}>
           Refresh
         </button>
-        <button type="button" onClick={() => void exportAs("csv")}>
+        <button type="button" disabled={exporting} onClick={() => void exportAs("csv")}>
           Export CSV
         </button>
-        <button type="button" onClick={() => void exportAs("json")}>
+        <button type="button" disabled={exporting} onClick={() => void exportAs("json")}>
           Export JSON
         </button>
       </div>
+      {exporting && <p className="muted" aria-live="polite">Exporting...</p>}
       {error && <p className="error">{error}</p>}
       {items.length === 0 ? (
         <p>No entries.</p>
@@ -1275,12 +1337,17 @@ function ActivityPanel() {
 function RulesRawPanel() {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const load = async () => {
+    setBusy(true);
     try {
       setText((await apiJson<{ text: string }>("/api/rules/raw")).text);
+      setError("");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "raw load failed");
+    } finally {
+      setBusy(false);
     }
   };
   useEffect(() => {
@@ -1290,11 +1357,12 @@ function RulesRawPanel() {
   return (
     <div className="stack">
       <div className="command-buttons">
-        <button type="button" onClick={() => void load()}>
+        <button type="button" disabled={busy} onClick={() => void load()}>
           Refresh
         </button>
         <span>Read-only. The bot reads this file.</span>
       </div>
+      {busy && <p className="muted" aria-live="polite">Loading raw rules...</p>}
       {error && <p className="error">{error}</p>}
       <pre className="raw-rules">{text}</pre>
     </div>
@@ -1315,10 +1383,31 @@ function SettingsPanel() {
     definition: "",
   });
   const [models, setModels] = useState<string[]>([]);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [notes, setNotes] = useState<Record<string, { text: string; kind: "ok" | "error" | "busy" }>>({});
+  const [loadError, setLoadError] = useState("");
   const [maxOrder, setMaxOrder] = useState("500");
   const [maxLoss, setMaxLoss] = useState("2");
+
+  const note = (section: string, text: string, kind: "ok" | "error" | "busy" = "ok") =>
+    setNotes((current) => ({ ...current, [section]: { text, kind } }));
+  const clearNote = (section: string) =>
+    setNotes((current) => {
+      const next = { ...current };
+      delete next[section];
+      return next;
+    });
+  const showNote = (section: string) => {
+    const item = notes[section];
+    if (!item) return null;
+    return (
+      <p
+        className={item.kind === "error" ? "error" : item.kind === "busy" ? "muted" : "ok"}
+        aria-live="polite"
+      >
+        {item.text}
+      </p>
+    );
+  };
 
   const load = async () => {
     try {
@@ -1333,8 +1422,9 @@ function SettingsPanel() {
       setAlpaca(nextAlpaca);
       setProviders(nextProviders);
       setSelected(nextProviders.selected_id ?? "");
+      setLoadError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "settings load failed");
+      setLoadError(reason instanceof Error ? reason.message : "settings load failed");
     }
   };
   useEffect(() => {
@@ -1355,8 +1445,8 @@ function SettingsPanel() {
     setModels([]);
   }, [selected, providers]);
 
-  const saveSettings = async (body: Record<string, unknown>) => {
-    setError("");
+  const saveSettings = async (section: string, body: Record<string, unknown>) => {
+    note(section, "Saving settings...", "busy");
     try {
       setSettings(
         await apiJson<SettingsReply>("/api/settings", {
@@ -1365,14 +1455,14 @@ function SettingsPanel() {
           body: JSON.stringify(body),
         }),
       );
-      setMessage("Settings saved.");
+      note(section, "Settings saved.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "settings save failed");
+      note(section, reason instanceof Error ? reason.message : "settings save failed", "error");
     }
   };
 
   const saveAlpaca = async () => {
-    setError("");
+    note("alpaca", "Saving Alpaca keys...", "busy");
     try {
       const next = await apiJson<AlpacaReply>("/api/connections/alpaca", {
         method: "POST",
@@ -1384,33 +1474,33 @@ function SettingsPanel() {
         }),
       });
       setAlpaca(next);
-      setMessage("Alpaca connection saved.");
+      note("alpaca", "Alpaca connection saved.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Alpaca save failed");
+      note("alpaca", reason instanceof Error ? reason.message : "Alpaca save failed", "error");
     }
   };
 
   const changeMode = async (mode: "paper" | "live") => {
-    setError("");
     const typed =
       mode === "live" ? window.prompt("Type LIVE to confirm live mode.") ?? "" : "";
     const accountId =
       mode === "live" ? window.prompt("Account ID shown in the account bar.") ?? "" : "";
+    note("safety", `Switching to ${mode}...`, "busy");
     try {
       await apiJson("/api/trading-mode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode, typed, account_id: accountId }),
       });
-      setMessage(`Trading mode: ${mode}.`);
+      note("safety", `Trading mode: ${mode}.`);
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "mode change failed");
+      note("safety", reason instanceof Error ? reason.message : "mode change failed", "error");
     }
   };
 
   const saveProvider = async () => {
-    setError("");
+    note("provider", "Saving provider...", "busy");
     try {
       let definition: Record<string, unknown> | null = null;
       if (form.definition.trim()) {
@@ -1430,40 +1520,42 @@ function SettingsPanel() {
       });
       setProviders(next);
       setSelected(next.selected_id ?? "");
-      setMessage("AI provider saved.");
+      note("provider", "AI provider saved.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "provider save failed");
+      note("provider", reason instanceof Error ? reason.message : "provider save failed", "error");
     }
   };
 
   const loadModels = async () => {
     if (!selected) return;
-    setError("");
+    note("provider", "Loading models...", "busy");
     try {
       const data = await apiJson<{ models: string[] }>(
         `/api/ai/providers/${encodeURIComponent(selected)}/models`,
         { method: "POST" },
       );
       setModels(data.models);
-      setMessage(`Loaded ${data.models.length} models.`);
+      note("provider", `Loaded ${data.models.length} models.`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "model load failed");
+      note("provider", reason instanceof Error ? reason.message : "model load failed", "error");
     }
   };
 
   const testProvider = async () => {
     if (!selected) return;
-    setError("");
+    note("provider", "Testing provider...", "busy");
     try {
       const data = await apiJson<{ ok: boolean; mode: string | null }>(
         `/api/ai/providers/${encodeURIComponent(selected)}/test`,
         { method: "POST" },
       );
-      setMessage(
+      note(
+        "provider",
         data.ok ? `Provider works (${data.mode}).` : "Provider test failed.",
+        data.ok ? "ok" : "error",
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "provider test failed");
+      note("provider", reason instanceof Error ? reason.message : "provider test failed", "error");
     }
   };
 
@@ -1472,20 +1564,21 @@ function SettingsPanel() {
     if (!window.confirm("Run 5 parser tests? This uses the provider request quota.")) {
       return;
     }
-    setError("");
+    note("provider", "Running parser tests...", "busy");
     try {
       const data = await apiJson<{ passed: number; total: number }>(
         `/api/ai/providers/${encodeURIComponent(selected)}/parser-tests`,
         { method: "POST" },
       );
-      setMessage(`Parser tests: ${data.passed}/${data.total} passed.`);
+      note("provider", `Parser tests: ${data.passed}/${data.total} passed.`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "parser tests failed");
+      note("provider", reason instanceof Error ? reason.message : "parser tests failed", "error");
     }
   };
 
   const removeProvider = async () => {
     if (!selected) return;
+    note("provider", "Removing provider...", "busy");
     try {
       const next = await apiJson<ProvidersReply>(
         `/api/ai/providers/${encodeURIComponent(selected)}`,
@@ -1493,14 +1586,15 @@ function SettingsPanel() {
       );
       setProviders(next);
       setSelected(next.selected_id ?? "");
-      setMessage("Provider removed.");
+      note("provider", "Provider removed.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "remove failed");
+      note("provider", reason instanceof Error ? reason.message : "remove failed", "error");
     }
   };
 
   const selectProvider = async (id: string) => {
     setSelected(id);
+    clearNote("provider");
     try {
       const next = await apiJson<ProvidersReply>(
         `/api/ai/providers/${encodeURIComponent(id)}/select`,
@@ -1508,12 +1602,12 @@ function SettingsPanel() {
       );
       setProviders(next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "select failed");
+      note("provider", reason instanceof Error ? reason.message : "select failed", "error");
     }
   };
 
   const testDefinition = async () => {
-    setError("");
+    note("provider", "Testing definition...", "busy");
     try {
       const definition = JSON.parse(form.definition);
       const result = await apiJson<{ ok: boolean; text: string; request: object }>(
@@ -1528,18 +1622,15 @@ function SettingsPanel() {
           }),
         },
       );
-      setMessage(
-        `Definition works. Reply: ${result.text.slice(0, 120)}`,
-      );
+      note("provider", `Definition works. Reply: ${result.text.slice(0, 120)}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "definition test failed");
+      note("provider", reason instanceof Error ? reason.message : "definition test failed", "error");
     }
   };
 
   return (
     <div className="stack settings-stack">
-      {message && <p className="ok">{message}</p>}
-      {error && <p className="error">{error}</p>}
+      {loadError && <p className="error">{loadError}</p>}
 
       <section className="card">
         <h3>Safety and trading mode</h3>
@@ -1555,7 +1646,7 @@ function SettingsPanel() {
           <button
             type="button"
             onClick={() =>
-              void saveSettings({
+              void saveSettings("safety", {
                 max_order_size: maxOrder,
                 max_daily_loss_percent: maxLoss,
               })
@@ -1576,6 +1667,7 @@ function SettingsPanel() {
             Live (needs saved live key, limits, typed LIVE)
           </button>
         </div>
+        {showNote("safety")}
       </section>
 
       <section className="card">
@@ -1583,7 +1675,7 @@ function SettingsPanel() {
         <div className="form-row">
           <select
             value={settings?.plan ?? "basic"}
-            onChange={(event) => void saveSettings({ plan: event.target.value })}
+            onChange={(event) => void saveSettings("plan", { plan: event.target.value })}
           >
             <option value="basic">Basic</option>
             <option value="algo_trader_plus">Algo Trader Plus</option>
@@ -1593,6 +1685,7 @@ function SettingsPanel() {
             {settings?.stream_symbol_limit ?? "unlimited"}
           </span>
         </div>
+        {showNote("plan")}
       </section>
 
       <section className="card">
@@ -1623,6 +1716,7 @@ function SettingsPanel() {
             Save Alpaca keys
           </button>
         </div>
+        {showNote("alpaca")}
         <small>Keys are stored locally, shown masked, and never sent back.</small>
       </section>
 
@@ -1720,6 +1814,7 @@ function SettingsPanel() {
             Test definition
           </button>
         </div>
+        {showNote("provider")}
         <small>
           Rule sentences are sent to this provider. A provider on localhost stays on this
           machine. The key is stored locally and never sent back to the UI.
@@ -1733,9 +1828,7 @@ function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
   const { layout, actions, label } = useShell();
   const meta = metaFor(workspace);
   const [error, setError] = useState("");
-  const otherWindows = Object.keys(layout.windows).filter(
-    (window) => window !== label && window !== layout.command_window,
-  );
+  const canMoveToMain = label !== MAIN;
   const aloneInExtra = isExtra(label) && (layout.windows[label]?.length ?? 0) === 1;
 
   const run = (operation: () => void) => {
@@ -1748,7 +1841,7 @@ function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
       <div className="workspace-header">
         <h2>{meta.title}</h2>
         <div className="workspace-actions">
-          {otherWindows.length > 0 && (
+          {canMoveToMain && (
             <select
               aria-label={`Move ${meta.title} to`}
               value=""
@@ -1758,11 +1851,7 @@ function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
               }}
             >
               <option value="">Move to</option>
-              {otherWindows.map((window) => (
-                <option key={window} value={window}>
-                  {windowName(layout, window)}
-                </option>
-              ))}
+              <option value={MAIN}>Main window</option>
               <option value="new">New window</option>
             </select>
           )}
@@ -1773,9 +1862,6 @@ function WorkspaceContent({ workspace }: { workspace: WorkspaceKey }) {
             onClick={() => run(() => actions.move(workspace, "new"))}
           >
             Eject
-          </button>
-          <button type="button" onClick={() => run(() => actions.close(workspace))}>
-            Close
           </button>
         </div>
       </div>
@@ -1794,9 +1880,16 @@ function WorkspacePanel(props: IDockviewPanelProps<{ workspace: WorkspaceKey }>)
   return <WorkspaceContent workspace={props.params.workspace} />;
 }
 
-function WorkArea({ label, dark }: { label: string; dark: boolean }) {
+function WorkArea({
+  label,
+  dark,
+  onActiveChange,
+}: {
+  label: string;
+  dark: boolean;
+  onActiveChange?: (workspace: WorkspaceKey | null) => void;
+}) {
   const { layout, actions } = useShell();
-  const commandWindow = layout.command_window;
   const [api, setApi] = useState<DockviewApi | null>(null);
   const workspaces = layout.windows[label] ?? [];
   const workspaceKey = workspaces.join(",");
@@ -1845,70 +1938,35 @@ function WorkArea({ label, dark }: { label: string; dark: boolean }) {
   }, [api, workspaceKey]);
 
   useEffect(() => {
+    if (!api || !onActiveChange) return;
+    const report = () =>
+      onActiveChange(
+        (api.activePanel?.params as { workspace?: WorkspaceKey } | undefined)?.workspace ?? null,
+      );
+    report();
+    const changes = [
+      api.onDidActivePanelChange(report),
+      api.onDidAddPanel(report),
+      api.onDidRemovePanel(report),
+    ];
+    return () => changes.forEach((change) => change.dispose());
+  }, [api, onActiveChange]);
+
+  useEffect(() => {
     if (!api) return;
-    let dragged: WorkspaceKey | null = null;
-    const workspaceFrom = (event: Event) => {
-      const target = event.target as HTMLElement | null;
-      if (!target?.closest(".dv-tab")) return null;
-      const panel = api.activeGroup?.activePanel;
-      return (panel?.params as { workspace?: WorkspaceKey } | undefined)?.workspace ?? null;
-    };
-    const start = (event: Event) => {
-      dragged = workspaceFrom(event);
-    };
-    const end = (event: DragEvent | PointerEvent) => {
-      if (!dragged) return;
-      const workspace = dragged;
-      dragged = null;
-      const outside =
-        event.clientX <= 0 ||
-        event.clientY <= 0 ||
-        event.clientX >= window.innerWidth ||
-        event.clientY >= window.innerHeight;
-      if (!outside) return;
-      const scale = window.devicePixelRatio || 1;
-      const x = event.screenX * scale;
-      const y = event.screenY * scale;
-      void (async () => {
-        try {
-          for (const target of await getAllWindows()) {
-            if (target.label === label || target.label === commandWindow) continue;
-            const [position, size] = await Promise.all([
-              target.outerPosition(),
-              target.outerSize(),
-            ]);
-            if (
-              x >= position.x &&
-              x <= position.x + size.width &&
-              y >= position.y &&
-              y <= position.y + size.height
-            ) {
-              actions.move(workspace, target.label);
-              return;
-            }
-          }
-          actions.move(workspace, "new");
-        } catch {
-          actions.move(workspace, "new");
-        }
-      })();
-    };
-    const cancel = () => {
-      dragged = null;
-    };
-    document.addEventListener("pointerdown", start);
-    document.addEventListener("dragstart", start);
-    document.addEventListener("pointerup", end as EventListener);
-    document.addEventListener("dragend", end as EventListener);
-    window.addEventListener("pointercancel", cancel);
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    listen<WorkspaceKey>(FOCUS_WORKSPACE_EVENT, (event) => {
+      if (alive) api.getPanel(event.payload)?.api.setActive();
+    }).then((off) => {
+      if (alive) unlisten = off;
+      else off();
+    });
     return () => {
-      document.removeEventListener("pointerdown", start);
-      document.removeEventListener("dragstart", start);
-      document.removeEventListener("pointerup", end as EventListener);
-      document.removeEventListener("dragend", end as EventListener);
-      window.removeEventListener("pointercancel", cancel);
+      alive = false;
+      unlisten?.();
     };
-  }, [api, actions, label, commandWindow]);
+  }, [api]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1919,8 +1977,12 @@ function WorkArea({ label, dark }: { label: string; dark: boolean }) {
         const open = Object.entries(layout.windows).find(([, keys]) =>
           keys.includes(workspace),
         )?.[0];
-        if (open) actions.focus(workspace);
-        else actions.move(workspace, label);
+        if (open) {
+          actions.focus(workspace);
+          void emit(FOCUS_WORKSPACE_EVENT, workspace);
+        } else {
+          actions.move(workspace, label);
+        }
         return;
       }
       if (event.key.toLowerCase() === "w") {
@@ -2045,7 +2107,7 @@ function AccountBar({
 
   return (
     <header className={`account-bar${compact ? " compact" : ""}`}>
-      <strong className="brand">TDPRT</strong>
+      <strong className="brand">Hexa CDT</strong>
       <span>
         Cash{" "}
         {snapshot?.account.cash == null ? "$--" : money.format(snapshot.account.cash)}
@@ -2083,31 +2145,209 @@ function AccountBar({
   );
 }
 
-function LeftMenu({ layout, actions }: { layout: Layout; actions: Actions }) {
+const ICON_PATHS: Record<WorkspaceKey, string[]> = {
+  assets: ["M2 5.5 8 2l6 3.5-6 3.5-6-3.5Z", "M2 8.5 8 12l6-3.5", "M2 11.5 8 15l6-3.5"],
+  rules: ["M3 4h10", "M3 8h10", "M3 12h6"],
+  "rules-raw": ["M6 3 2 8l4 5", "M10 3l4 5-4 5"],
+  activity: ["M2 8h3l1.5-4 3 8 1.5-4h3"],
+  settings: ["M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z", "M8 2v2", "M8 12v2", "M2 8h2", "M12 8h2"],
+  recommendations: ["M8 2l1.7 4.3L14 8l-4.3 1.7L8 14l-1.7-4.3L2 8l4.3-1.7Z"],
+  analysis: ["M2 13V3", "M2 13h12", "M4 10l3-3 2 2 4-5"],
+};
+
+function WorkspaceIcon({ workspace }: { workspace: WorkspaceKey }) {
+  return (
+    <svg
+      className="menu-icon"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {ICON_PATHS[workspace].map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
+type MenuBadges = {
+  staleAssets: number;
+  errorsToday: number;
+  rulesAttention: boolean;
+};
+
+function useMenuBadges() {
+  const [badges, setBadges] = useState<MenuBadges>({
+    staleAssets: getStaleAssets(),
+    errorsToday: 0,
+    rulesAttention: false,
+  });
+
+  useEffect(
+    () => subscribeStaleAssets((staleAssets) => setBadges((current) => ({ ...current, staleAssets }))),
+    [],
+  );
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen<number>(STALE_ASSETS_EVENT, (event) => publishStaleAssets(event.payload)).then(
+      (stop) => {
+        unlisten = stop;
+      },
+    );
+    return () => unlisten?.();
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const [activityPath, rulesPath] = MENU_BADGE_PATHS;
+    const load = async () => {
+      const [activity, rules] = await Promise.allSettled([
+        // ponytail: the error badge counts the latest 500 events only; page it if a day can exceed that.
+        apiJson<{ items: ActivityItem[] }>(activityPath),
+        apiJson<{ rules: RuleRecord[] }>(rulesPath),
+      ]);
+      if (!alive) return;
+      setBadges((current) => ({
+        ...current,
+        errorsToday:
+          activity.status === "fulfilled"
+            ? countToday(activity.value.items)
+            : current.errorsToday,
+        rulesAttention:
+          rules.status === "fulfilled"
+            ? rules.value.rules.some(
+                (rule) => rule.status === "waiting" || rule.status === "failed",
+              )
+            : current.rulesAttention,
+      }));
+    };
+    let timer: number | undefined;
+    const tick = async () => {
+      await load();
+      if (alive) timer = window.setTimeout(tick, 5000);
+    };
+    void tick();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return badges;
+}
+
+function LeftMenu({
+  layout,
+  actions,
+  active,
+}: {
+  layout: Layout;
+  actions: Actions;
+  active: WorkspaceKey | null;
+}) {
   const collapsed = layout.menu_collapsed;
+  const badges = useMenuBadges();
+  const [context, setContext] = useState<{ workspace: WorkspaceKey; x: number; y: number } | null>(
+    null,
+  );
   const location = (key: WorkspaceKey) =>
     Object.entries(layout.windows).find(([, keys]) => keys.includes(key))?.[0];
+
+  useEffect(() => {
+    if (!context) return;
+    const dismiss = (event: Event) => {
+      if ((event.target as HTMLElement | null)?.closest(".workspace-context")) return;
+      setContext(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setContext(null);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [context]);
+
+  const focus = (key: WorkspaceKey) => {
+    actions.focus(key);
+    void emit(FOCUS_WORKSPACE_EVENT, key);
+  };
+
+  const moveTargets = (key: WorkspaceKey) =>
+    location(key) === MAIN ? ["new"] : [MAIN, "new"];
+
   const entry = (item: (typeof WORKSPACES)[number]) => {
     const where = location(item.key);
+    const isActive = where === MAIN && active === item.key;
+    const count =
+      item.key === "assets"
+        ? badges.staleAssets
+        : item.key === "activity"
+          ? badges.errorsToday
+          : 0;
+    const attention = item.key === "rules" && badges.rulesAttention;
+    const state = where
+      ? `${item.title}, open in ${windowName(layout, where)}`
+      : `${item.title}, closed`;
+    const detail = [
+      count > 0 ? `${count} ${item.key === "assets" ? "stale" : "errors today"}` : "",
+      attention ? "a rule needs attention" : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const label = detail ? `${state}, ${detail}` : state;
     return (
       <button
         key={item.key}
         type="button"
-        className="menu-entry"
-        aria-pressed={Boolean(where)}
-        title={where ? `${item.title}: open in ${windowName(layout, where)}` : `${item.title}: closed`}
-        onClick={() => (where ? actions.focus(item.key) : actions.move(item.key, MAIN))}
+        className={`menu-entry${where ? " open" : ""}${isActive ? " active" : ""}`}
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          if (!where) actions.move(item.key, MAIN);
+          else focus(item.key);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setContext({ workspace: item.key, x: event.clientX, y: event.clientY });
+        }}
       >
-        <span aria-hidden="true">{where ? "●" : "○"}</span>
-        {!collapsed && <span>{item.title}</span>}
-        {where && isExtra(where) && (
-          <span className="window-marker" aria-label="in another window">
-            ▣
-          </span>
-        )}
+        <WorkspaceIcon workspace={item.key} />
+        {!collapsed && <span className="menu-label">{item.title}</span>}
+        <span className="menu-status">
+          {count > 0 && (
+            <span className={`menu-badge${item.key === "activity" ? " error" : ""}`}>
+              {count > 99 ? "99+" : count}
+            </span>
+          )}
+          {attention && <span className="menu-badge-dot" aria-hidden="true" />}
+          {where && <span className="open-dot" aria-hidden="true" />}
+          {where && isExtra(where) && (
+            <span className="window-marker" aria-hidden="true">
+              ▣
+            </span>
+          )}
+        </span>
       </button>
     );
   };
+
+  const contextWhere = context ? location(context.workspace) : undefined;
+  const contextAlone =
+    contextWhere !== undefined &&
+    isExtra(contextWhere) &&
+    (layout.windows[contextWhere]?.length ?? 0) === 1;
 
   return (
     <nav className={`left-menu${collapsed ? " collapsed" : ""}`} aria-label="Sub windows">
@@ -2127,6 +2367,64 @@ function LeftMenu({ layout, actions }: { layout: Layout; actions: Actions }) {
         <span className="menu-group-title">Research</span>
         {RESEARCH.map(entry)}
       </div>
+      {context && (
+        <div
+          className="workspace-context"
+          role="menu"
+          style={{
+            left: Math.max(4, Math.min(context.x, window.innerWidth - 210)),
+            top: Math.max(4, Math.min(context.y, window.innerHeight - 260)),
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setContext(null);
+              if (contextWhere) focus(context.workspace);
+              else actions.move(context.workspace, MAIN);
+            }}
+          >
+            Open
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!contextWhere}
+            onClick={() => {
+              setContext(null);
+              actions.close(context.workspace);
+            }}
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={contextAlone}
+            onClick={() => {
+              setContext(null);
+              actions.move(context.workspace, "new");
+            }}
+          >
+            Eject
+          </button>
+          <span className="workspace-context-label">Move to</span>
+          {moveTargets(context.workspace).map((target) => (
+            <button
+              key={target}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContext(null);
+                actions.move(context.workspace, target);
+              }}
+            >
+              {target === "new" ? "New window" : windowName(layout, target)}
+            </button>
+          ))}
+        </div>
+      )}
     </nav>
   );
 }
@@ -2150,6 +2448,9 @@ function StatusBar({
       <button type="button" onClick={() => actions.reset()}>
         Reset layout
       </button>
+      <button type="button" onClick={() => actions.restart()}>
+        Restart app
+      </button>
     </footer>
   );
 }
@@ -2160,6 +2461,7 @@ function App() {
   const status = useBackendStatus();
   const snapshot = useBackendState();
   const label = useMemo(windowLabel, []);
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceKey | null>(null);
   const actions = useMemo<Actions>(
     () => ({
       move: (workspace, target) => {
@@ -2177,6 +2479,9 @@ function App() {
           if (key?.startsWith(DOCK_STATE_PREFIX)) localStorage.removeItem(key);
         }
         invoke("reset_layout").catch(console.error);
+      },
+      restart: () => {
+        invoke("restart_app").catch(console.error);
       },
       ejectCommand: () => {
         invoke("eject_command").catch(console.error);
@@ -2221,8 +2526,8 @@ function App() {
           <>
             <AccountBar snapshot={snapshot} />
             <div className="main-body">
-              <LeftMenu layout={layout} actions={actions} />
-              <WorkArea label={MAIN} dark={dark} />
+              <LeftMenu layout={layout} actions={actions} active={activeWorkspace} />
+              <WorkArea label={MAIN} dark={dark} onActiveChange={setActiveWorkspace} />
               <CommandColumn ejected={Boolean(layout.command_window)} />
             </div>
           </>

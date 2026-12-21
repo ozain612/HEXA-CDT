@@ -1,64 +1,60 @@
-# Natural-Language Trading Rules Bot
+# Hexa CDT
 
-Working name: **TDPRT**. The paper trading loop, Assets view and Activity history are implemented; live trading stays off.
+**Compiled Declarative Trading.** Say a trading rule in plain English. It is compiled into a structured rule, and a deterministic bot carries it out. The AI only translates. It never places a trade.
 
-The project turns a plain-English trading instruction into a structured, human-readable rule. The rule is shown for confirmation, saved as JSON, and executed by a deterministic bot through the Alpaca API. The bot uses paper trading by default. AI is used only to parse sentences, never to place trades.
+> ⚠️ Not financial advice. Use at your own risk. Paper trading is the default.
 
-The app will also include two research tabs: Recommendations (assets in the news) and Asset analysis (a manual, no-AI comparison of three trading profiles).
+<!-- TODO: GIF (about 60 s): type a sentence → confirm the parsed rule → paper order placed → Activity log -->
+
+I was sure a stock would rise but had no idea *when*. I couldn't watch a chart all day, so I asked: why not let my computer wait for me?
+
+> *"If the stock rises at least 1% above its average of the last 45 minutes, invest right away."*
+
+Hexa CDT is the system that understands that sentence and acts on it.
 
 ## Status
 
-Milestones 0a, 1, 2 and 3 are implemented (shell, backend skeleton, rule engine/replay, parser and confirmation pipeline). Window bounds and Dockview split state persist; `scripts/gui-regression.ps1` checks Eject, Move to and return on close.
+**v1.0 in progress.** <!-- Keep this line as "in progress" until the v1.0.0 release is tagged -->
 
-Milestone 0b is partly done: `scripts/measure-latency.mjs` and a 15-minute SPY paper-stream run completed on 2026-12-07 (harness, not the Tauri window). An in-app run on the real Tauri Assets chart also completed the same day (391 s, 251 trades; see `latency-0b-results.txt`). A stale `.env` that overrode the saved Settings key was the cause of the earlier 0-trade chart; it is backed up as `.env.stale-2026-12-07.bak`.
+- **Sentence → rule:** an AI model of your choice turns your instruction into a structured rule.
+- **Confirm first:** the parsed rule is shown back to you in plain words, and nothing is saved until you confirm. If a sentence is unclear, it asks a question instead of guessing.
+- **Paper orders:** a deterministic bot watches live market data and places paper orders through the Alpaca API, with a full Activity log. It runs without any AI in the trading loop.
+- **Live chart** on Alpaca's stream, drawn within about 13 ms of each trade arriving (95th percentile).
+- **Safety by design:** paper trading by default, a maximum order size, a daily loss limit, Pause and a kill switch. When something goes wrong, the bot is designed to do less, not more: it blocks buys first, and sells are never blocked by the size limit.
 
-Milestones 4 and 5 are implemented on `milestone-5-data-assets` (milestone 4 is merged into `main`): write-ahead executor, one shared Alpaca stream with REST gap fill and backfill, the paper bot loop, Activity filters/export/history, live Assets rows with delayed fallback, and a stock-symbol check against Alpaca. A real paper NVDA order has filled once and its rule is red. A few checklist items are partial (local WebSocket push, symbol priority, crypto); see `build.md`. The paper-test gate (about a week of paper running, build.md section 6) is the next step before milestone 6; the gate checks (`scripts/gate_check.py`), the hard-kill crash test (`scripts/crash_test.py`) and the runbook (`docs/paper-gate.md`) are ready. Details are in `current_stage.md` and `build.md`.
+## Why "Hexa"
 
-Live trading stays off.
+The name comes from the idea behind the next feature: a flat-six engine, where six cylinders fire one after another so no two are ever in the same phase.
 
-## Safety
+## Roadmap
 
-**This is not financial advice. Use at your own risk.**
+- **Cylindrical trading:** my own scheme, inspired by a flat-six car engine, where the cylinders fire one after another so the engine is rarely without power. Six slots in different phases, and when one asset is sold the money moves into the next one that looks ready to rise, so less money sits idle.
+- More rule types: scans, trailing stops, profit targets, rotations and timed schedules.
+- Research tabs: news-based recommendations and strategy replay.
 
-- Paper trading is the default.
-- Live trading requires a saved live key, a typed confirmation and saved safety limits.
-- AI output is schema-validated and never trusted.
-- There is no AI in the trading loop or in the Asset analysis tab.
-- The bot fails safe: when something is wrong it does less, never more.
-- Keys are stored by the backend, shown masked and never returned to the UI.
+The full design is in [`cdmplanning.md`](./cdmplanning.md).
 
-## Data, privacy and plan limits
+## Run it
 
-- The rule sentences you type are sent to the AI provider you choose in Settings. Rules should never contain account numbers or API keys.
-- Settings, keys, the Activity log and the bar cache live in the user's AppData folder, not in this repository.
-- The default Alpaca plan is **Basic (free)**, which provides IEX-only streaming data. Prices may differ from the full market. Users on a paid Alpaca plan set that plan in Settings.
-- The paid-plan path has not been tested on a real paid Alpaca account.
-- Paper trading is implemented and is the default. Live mode is opt-in and remains behind the safety gates above.
+Windows only for now. You need your own Alpaca paper-trading keys and an AI provider key (a free-tier OpenRouter or Groq key works). Paid-plan settings have not been tested on a real paid account.
 
-## Built mostly with Claude Code
+1. Install the app from the release, or build it from source (instructions in the repo). <!-- TODO: link the v1.0.0 release when it exists -->
+2. In **Settings**, add your Alpaca paper keys and your AI provider key.
+3. Add a stock to the **asset box**, type a sentence in the **Command** box, check the parsed rule, and confirm it.
+4. Watch the **Rules** and **Activity** tabs. Use **Pause** or the **kill switch** at any time.
 
-Most of this project is written with the help of Claude Code. The plan, repository and review process are set up for milestone-by-milestone work, with tests for money-handling code and a human review of safety-critical files.
+## Built with
 
-## Contributing
+Python · FastAPI · React · TypeScript · Tauri · Alpaca API
 
-Contributors using Claude Code should install the ponytail plugin:
+Designed with Claude's help and built with Claude Code. The planning document is in the repo.
 
-```text
-/plugin marketplace add DietrichGebert/ponytail
-/plugin install ponytail@ponytail
-```
+## Credits
 
-AI-written pull requests are welcome, but they must pass the same tests and review. Do not weaken validation, safety checks or tests to make a change smaller.
-
-## Layout
-
-- `bot/` - separate trading process; never imports `research/`
-- `backend/` - FastAPI state and API layer
-- `ui/` - React + TypeScript desktop UI
-- `research/` - Recommendations and Asset analysis module
-- `tests/` - automated tests
-- `docs/` - project notes and debt ledger
+Charts: [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache-2.0). Market data and paper trading: [Alpaca](https://alpaca.markets/). Other libraries are listed in [`THIRD_PARTY_NOTICES`](./THIRD_PARTY_NOTICES). Hexa CDT is an independent project and is not affiliated with or endorsed by Alpaca, TradingView or Anthropic.
 
 ## License
 
-MIT. See `LICENSE`.
+Released under the [MIT License](./LICENSE). Copyright © 2026 Omar Zain Hassan.
+
+*Project by Omar Zain Hassan.*

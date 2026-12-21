@@ -1,6 +1,6 @@
 # build.md: Build Guide for Claude Code
 
-**Project:** Natural-Language Trading Rules Bot (Alpaca, paper first, Windows first).
+**Project:** Hexa CDT (Compiled Declarative Trading; Alpaca, paper first, Windows first).
 **Spec:** `planning.md` (the planning_3 version). This file says *how and in what order* to build it. `planning.md` says *what* to build. If the two disagree, `planning.md` wins, then fix this file.
 
 ---

@@ -7,6 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
+MAX_SCHEDULE_MINUTES = 390
 
 
 def _decimal(value: Any, field_name: str) -> Decimal:
@@ -68,21 +69,30 @@ class WindowAverage:
 
 
 def window_average(
-    bars: list[Bar], now: datetime, minutes: int, asset_class: str, symbol: str
+    bars: list[Bar],
+    now: datetime,
+    minutes: int,
+    asset_class: str,
+    symbol: str,
+    *,
+    window_end_minutes_ago: int = 0,
 ) -> WindowAverage:
     if minutes <= 0:
         raise ValueError("window minutes must be positive")
+    if not 0 <= window_end_minutes_ago < minutes:
+        raise ValueError("window end must be before the window start")
     session = session_key(now, asset_class)
     if session is None:
         return WindowAverage(None, 0, "market closed")
 
     start = now - timedelta(minutes=minutes)
+    end = now - timedelta(minutes=window_end_minutes_ago)
     seen: set[datetime] = set()
     chosen: list[Bar] = []
     for item in bars:
         if item.symbol != symbol.strip().upper():
             continue
-        if item.end > now or item.end <= start:
+        if item.end > end or item.end <= start:
             continue
         if session_key(item.start, asset_class) != session:
             continue
@@ -91,7 +101,8 @@ def window_average(
         seen.add(item.start)
         chosen.append(item)
 
-    needed = (minutes + 1) // 2
+    expected = minutes - window_end_minutes_ago
+    needed = (expected + 1) // 2
     if len(chosen) < needed:
         return WindowAverage(None, len(chosen), "not enough data")
 
@@ -122,14 +133,28 @@ def last_close(
 
 @dataclass(frozen=True)
 class Condition:
-    window_minutes: int
+    window_start_minutes_ago: int
     min_increase_pct: Decimal
+    window_end_minutes_ago: int = 0
+    direction: str = "above"
+
+    @property
+    def window_minutes(self) -> int:
+        return self.window_start_minutes_ago
 
 
 @dataclass(frozen=True)
 class Action:
     side: str
-    notional_usd: Decimal
+    notional_usd: Decimal | None = None
+    quantity_shares: Decimal | None = None
+
+    def notional_at(self, price: Decimal) -> Decimal:
+        if self.notional_usd is not None:
+            return self.notional_usd
+        if self.quantity_shares is None:
+            raise ValueError("action has no amount")
+        return self.quantity_shares * _decimal(price, "price")
 
 
 @dataclass(frozen=True)
@@ -229,19 +254,54 @@ class Rule:
                 raise ValueError("condition is required")
             _reject_unknown(
                 condition_data,
-                {"compare", "against", "window_minutes", "min_increase_pct"},
+                {
+                    "compare",
+                    "against",
+                    "window_minutes",
+                    "window_start_minutes_ago",
+                    "window_end_minutes_ago",
+                    "min_increase_pct",
+                    "direction",
+                },
                 "condition",
             )
             if condition_data.get("compare", "current_price") != "current_price":
                 raise ValueError("condition compare must be current_price")
             if condition_data.get("against") != "avg_price_window":
                 raise ValueError("condition against must be avg_price_window")
-            try:
-                window_minutes = int(condition_data.get("window_minutes", 0))
-            except (TypeError, ValueError) as error:
-                raise ValueError("window_minutes must be an integer") from error
-            if window_minutes <= 0:
-                raise ValueError("window_minutes must be positive")
+            has_offsets = (
+                "window_start_minutes_ago" in condition_data
+                or "window_end_minutes_ago" in condition_data
+            )
+            if has_offsets and "window_minutes" in condition_data:
+                raise ValueError(
+                    "use window_minutes or window_start/end minutes, not both"
+                )
+            if has_offsets:
+                try:
+                    window_start = int(
+                        condition_data.get("window_start_minutes_ago", 0)
+                    )
+                    window_end = int(condition_data.get("window_end_minutes_ago", 0))
+                except (TypeError, ValueError) as error:
+                    raise ValueError("window minutes must be integers") from error
+                if window_start <= 0:
+                    raise ValueError("window_start_minutes_ago must be positive")
+                if window_end < 0:
+                    raise ValueError("window_end_minutes_ago must not be negative")
+                if window_end >= window_start:
+                    raise ValueError(
+                        "window_end_minutes_ago must be less than "
+                        "window_start_minutes_ago"
+                    )
+            else:
+                try:
+                    window_start = int(condition_data.get("window_minutes", 0))
+                except (TypeError, ValueError) as error:
+                    raise ValueError("window_minutes must be an integer") from error
+                if window_start <= 0:
+                    raise ValueError("window_minutes must be positive")
+                window_end = 0
             if "min_increase_pct" not in condition_data:
                 raise ValueError("min_increase_pct is required")
             min_increase_pct = _decimal(
@@ -249,7 +309,12 @@ class Rule:
             )
             if min_increase_pct < 0:
                 raise ValueError("min_increase_pct must not be negative")
-            condition = Condition(window_minutes, min_increase_pct)
+            direction = str(condition_data.get("direction", "above"))
+            if direction not in {"above", "below"}:
+                raise ValueError("direction must be above or below")
+            condition = Condition(
+                window_start, min_increase_pct, window_end, direction
+            )
             if data.get("schedule") is not None:
                 raise ValueError("trigger rules cannot have a schedule")
         else:
@@ -285,6 +350,10 @@ class Rule:
                 raise ValueError("interval_minutes must be positive")
             if buy_count <= 0:
                 raise ValueError("buy_count must be positive")
+            if interval_minutes * buy_count > MAX_SCHEDULE_MINUTES:
+                raise ValueError(
+                    "schedule duration must be at most one trading day"
+                )
             if not 0 <= buys_done <= buy_count:
                 raise ValueError("buys_done must be between 0 and buy_count")
             if not 0 <= skipped <= buy_count:
@@ -301,15 +370,30 @@ class Rule:
         action_data = data.get("action")
         if not isinstance(action_data, dict):
             raise ValueError("action is required")
-        _reject_unknown(action_data, {"side", "notional_usd"}, "action")
+        _reject_unknown(
+            action_data, {"side", "notional_usd", "quantity_shares"}, "action"
+        )
         side = action_data.get("side")
         if side != "buy":
             raise ValueError("only buy actions are supported")
-        if "notional_usd" not in action_data:
-            raise ValueError("notional_usd is required")
-        notional_usd = _decimal(action_data["notional_usd"], "notional_usd")
-        if notional_usd <= 0:
-            raise ValueError("notional_usd must be positive")
+        has_notional = action_data.get("notional_usd") is not None
+        has_quantity = action_data.get("quantity_shares") is not None
+        if not has_notional and not has_quantity:
+            raise ValueError("notional_usd or quantity_shares is required")
+        if has_notional and has_quantity:
+            raise ValueError("use only one of notional_usd or quantity_shares")
+        notional_usd = None
+        quantity_shares = None
+        if has_notional:
+            notional_usd = _decimal(action_data["notional_usd"], "notional_usd")
+            if notional_usd <= 0:
+                raise ValueError("notional_usd must be positive")
+        else:
+            quantity_shares = _decimal(
+                action_data["quantity_shares"], "quantity_shares"
+            )
+            if quantity_shares <= 0:
+                raise ValueError("quantity_shares must be positive")
 
         max_open_positions = data.get("max_open_positions")
         if max_open_positions is not None:
@@ -337,7 +421,7 @@ class Rule:
             exit_rule = Exit("hold_minutes", minutes)
 
         status = str(data.get("status", "active"))
-        if status not in {"active", "executed", "failed", "stopped"}:
+        if status not in {"active", "executed", "failed", "stopped", "expired"}:
             raise ValueError("unknown rule status")
 
         return cls(
@@ -346,7 +430,7 @@ class Rule:
             asset_class=asset_class,
             mode=mode,
             condition=condition,
-            action=Action("buy", notional_usd),
+            action=Action("buy", notional_usd, quantity_shares),
             type=rule_type,
             schedule=schedule,
             text=str(data.get("text", "")),
@@ -360,6 +444,11 @@ class Rule:
         )
 
     def to_json(self) -> dict[str, Any]:
+        action: dict[str, Any] = {"side": self.action.side}
+        if self.action.notional_usd is not None:
+            action["notional_usd"] = str(self.action.notional_usd)
+        if self.action.quantity_shares is not None:
+            action["quantity_shares"] = str(self.action.quantity_shares)
         data: dict[str, Any] = {
             "id": self.id,
             "type": self.type,
@@ -367,10 +456,7 @@ class Rule:
             "symbol": self.symbol,
             "asset_class": self.asset_class,
             "mode": self.mode,
-            "action": {
-                "side": self.action.side,
-                "notional_usd": str(self.action.notional_usd),
-            },
+            "action": action,
             "parsed_by": self.parsed_by,
             "status": self.status,
             "created_at": self.created_at,
@@ -378,12 +464,23 @@ class Rule:
             "order_id": self.order_id,
         }
         if self.condition is not None:
-            data["condition"] = {
+            condition = {
                 "compare": "current_price",
                 "against": "avg_price_window",
-                "window_minutes": self.condition.window_minutes,
                 "min_increase_pct": str(self.condition.min_increase_pct),
             }
+            if self.condition.direction == "below":
+                condition["direction"] = "below"
+            if self.condition.window_end_minutes_ago:
+                condition["window_start_minutes_ago"] = (
+                    self.condition.window_start_minutes_ago
+                )
+                condition["window_end_minutes_ago"] = (
+                    self.condition.window_end_minutes_ago
+                )
+            else:
+                condition["window_minutes"] = self.condition.window_minutes
+            data["condition"] = condition
         if self.schedule is not None:
             data["schedule"] = {
                 "interval_minutes": self.schedule.interval_minutes,
@@ -420,12 +517,20 @@ def evaluate_rule(
         raise ValueError("only trigger rules are evaluated")
     if rule.action.side != "buy":
         raise ValueError("only buy rules are evaluated")
-    expected = rule.condition.window_minutes
+    expected = (
+        rule.condition.window_start_minutes_ago
+        - rule.condition.window_end_minutes_ago
+    )
     if session_key(now, rule.asset_class) is None:
         return Decision(False, "market closed", current_price, None, 0, expected)
 
     average = window_average(
-        bars, now, rule.condition.window_minutes, rule.asset_class, rule.symbol
+        bars,
+        now,
+        rule.condition.window_start_minutes_ago,
+        rule.asset_class,
+        rule.symbol,
+        window_end_minutes_ago=rule.condition.window_end_minutes_ago,
     )
     if average.value is None:
         return Decision(
@@ -447,10 +552,13 @@ def evaluate_rule(
             False, "no price", None, average.value, average.bars_used, expected
         )
 
-    threshold = average.value * (
-        Decimal("1") + rule.condition.min_increase_pct / Decimal("100")
-    )
-    signal = price >= threshold
+    change = rule.condition.min_increase_pct / Decimal("100")
+    if rule.condition.direction == "below":
+        threshold = average.value * (Decimal("1") - change)
+        signal = price <= threshold
+    else:
+        threshold = average.value * (Decimal("1") + change)
+        signal = price >= threshold
     return Decision(
         signal,
         None if signal else "condition not met",
@@ -492,12 +600,18 @@ class FakeBroker:
         fill_price = _decimal(price, "price")
         if fill_price <= 0:
             raise ValueError("price must be positive")
-        notional = rule.action.notional_usd
+        if rule.action.quantity_shares is not None:
+            quantity = rule.action.quantity_shares
+            notional = quantity * fill_price
+        else:
+            notional = rule.action.notional_usd
+            if notional is None:
+                raise ValueError("action has no amount")
+            quantity = notional / fill_price
         if notional > self.cash:
             raise ValueError("insufficient cash")
 
         self._sequence += 1
-        quantity = notional / fill_price
         self.cash -= notional
         position = self.positions.setdefault(rule.symbol, Position())
         position.quantity += quantity

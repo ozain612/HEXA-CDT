@@ -697,10 +697,47 @@ def create_app(
             "message": result.message,
             "rule": result.rule,
             "line": "",
+            "warning": "",
         }
         if result.status == "ok" and result.rule is not None:
             result.rule["id"] = payload.rule_id or rules.next_id()
-            out["line"] = describe(result.rule)
+            price = None
+            if app.state.market is not None:
+                try:
+                    quote = app.state.market.quote(result.rule["symbol"])
+                    price = quote.get("price")
+                except Exception:  # noqa: BLE001 - the estimate is optional
+                    price = None
+            if price is None:
+                snapshot = market_snapshots([result.rule["symbol"]]).get(
+                    result.rule["symbol"], {}
+                )
+                price = snapshot.get("price")
+            out["line"] = describe(result.rule, price)
+            limit = app.state.settings_store.load().max_order_size
+            action = result.rule["action"]
+            amount = None
+            basis = ""
+            if action.get("notional_usd") is not None:
+                amount = Decimal(str(action["notional_usd"]))
+                basis = " This check used the dollar amount you gave."
+            elif action.get("quantity_shares") is not None:
+                if price is None:
+                    if limit is not None:
+                        out["warning"] = (
+                            "Maximum order size not checked: estimate unavailable "
+                            f"for the ${limit} limit."
+                        )
+                else:
+                    amount = Decimal(str(action["quantity_shares"])) * Decimal(
+                        str(price)
+                    )
+                    basis = " This check used an estimated price."
+            if limit is not None and amount is not None and amount > limit:
+                out["warning"] = (
+                    f"This is above your maximum order size of ${limit}; "
+                    "the bot will not place it." + basis
+                )
         return out
 
     @app.post("/api/rules/confirm")
@@ -845,10 +882,10 @@ def create_app(
                 "expect": "ok",
             },
             {
-                "name": "each time",
+                "name": "each time is unsupported",
                 "sentence": "Each time NVDA is at least 0.5% above its 30-minute average, buy $100 of it and sell 30 minutes after buying, one position at a time.",
                 "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
-                "expect": "ok",
+                "expect": "error",
             },
             {
                 "name": "missing amount",
@@ -866,7 +903,7 @@ def create_app(
                 "name": "opinion",
                 "sentence": "Looks like NVDA will go up today.",
                 "assets": [{"symbol": "NVDA", "asset_class": "stock"}],
-                "expect": "needs_clarification",
+                "expect": "error",
             },
         ]
         passed = 0

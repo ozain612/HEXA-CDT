@@ -1,6 +1,6 @@
-# TDPRT UI
+# Hexa CDT UI
 
-React + TypeScript front end for TDPRT, hosted in the Tauri desktop shell.
+React + TypeScript front end for Hexa CDT, hosted in the Tauri desktop shell.
 
 ## Commands
 

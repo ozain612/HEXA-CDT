@@ -1,4 +1,4 @@
-# Project Plan: Natural-Language Trading Rules Bot
+# Project Plan: Hexa CDT
 
 ## 1. What this project is
 
