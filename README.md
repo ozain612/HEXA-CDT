@@ -22,6 +22,17 @@ Hexa CDT is the system that understands that sentence and acts on it.
 - **Live chart** on Alpaca's stream, drawn within about 13 ms of each trade arriving (95th percentile).
 - **Safety by design:** paper trading by default, a maximum order size, a daily loss limit, Pause and a kill switch. When something goes wrong, the bot is designed to do less, not more: it blocks buys first, and sells are never blocked by the size limit.
 
+## Screenshots
+
+![Assets tab with stock prices, mini charts and the paper-trading status bar](./docs/screenshots/assets.png)
+*Assets: choose which stocks the bot may trade; the spike charts show paper prices and latency.*
+
+![Rules tab with plain-English sentences, compiled rules and status](./docs/screenshots/rules.png)
+*Rules: confirmed sentences appear as plain-language rules with their structured details and status.*
+
+![Rules (Raw) tab showing the read-only machine-readable rule JSON](./docs/screenshots/rules-raw.png)
+*Rules (Raw): the machine-readable rules the bot reads, shown read-only.*
+
 ## Why "Hexa"
 
 The name comes from the idea behind the next feature: a flat-six engine, where six cylinders fire one after another so no two are ever in the same phase.
@@ -38,7 +49,7 @@ The full design is in [`planning.md`](./planning.md).
 
 Windows only for now. You need your own Alpaca paper-trading keys and an AI provider key (a free-tier OpenRouter or Groq key works). Paid-plan settings have not been tested on a real paid account.
 
-1. Install the app from the release, or build it from source (instructions in the repo). <!-- TODO: link the v1.0.0 release when it exists -->
+1. Download the [v0.9.0 pre-release installer](https://github.com/ozain612/HEXA-CDT/releases/tag/v0.9.0) (Windows only), or build it from source. The installer is unsigned: Windows SmartScreen will warn, so choose **More info** then **Run anyway**. Verify your download with [`SHA256SUMS.txt`](https://github.com/ozain612/HEXA-CDT/releases/download/v0.9.0/SHA256SUMS.txt).
 2. In **Settings**, add your Alpaca paper keys and your AI provider key.
 3. Add a stock to the **asset box**, type a sentence in the **Command** box, check the parsed rule, and confirm it.
 4. Watch the **Rules** and **Activity** tabs. Use **Pause** or the **kill switch** at any time.
